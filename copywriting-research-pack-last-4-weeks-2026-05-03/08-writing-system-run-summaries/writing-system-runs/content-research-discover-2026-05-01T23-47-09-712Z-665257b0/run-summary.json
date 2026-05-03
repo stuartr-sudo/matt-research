@@ -1,0 +1,9 @@
+{
+  "run_id": "content-research-discover-2026-05-01T23-47-09-712Z-665257b0",
+  "run_dir": "/Users/stuarta/stitch/writing-system-runs/content-research-discover-2026-05-01T23-47-09-712Z-665257b0",
+  "phase": "discover",
+  "mode": "fixture",
+  "query": "Can a manufacturer be liable if someone uses a product incorrectly?",
+  "candidate_count": 1,
+  "next_step": "Review 00-discovery/discovery-candidates.json, approve selected URLs in approval-template.json, then run --phase=retrieve --approved-file=<path>."
+}

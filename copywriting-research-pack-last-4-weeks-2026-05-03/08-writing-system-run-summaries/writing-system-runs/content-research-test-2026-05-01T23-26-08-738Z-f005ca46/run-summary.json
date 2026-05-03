@@ -1,0 +1,28 @@
+{
+  "run_id": "content-research-test-2026-05-01T23-26-08-738Z-f005ca46",
+  "run_dir": "/Users/stuarta/stitch/writing-system-runs/content-research-test-2026-05-01T23-26-08-738Z-f005ca46",
+  "mode": "auto",
+  "query": "Can a manufacturer be liable if someone uses a product incorrectly?",
+  "source_count": 12,
+  "quality_report": {
+    "enough_sources": true,
+    "source_types": {
+      "exa_search": 12
+    },
+    "duplicate_url_count": 0,
+    "duplicate_urls": [],
+    "required_term_hits": {
+      "manufacturer": 12,
+      "product": 12,
+      "misuse": 12,
+      "foreseeable": 10,
+      "warning": 10,
+      "liability": 10
+    },
+    "likely_usable_for_information_gatherer": true,
+    "notes": [
+      "This is a deterministic source-shape and relevance smoke test only.",
+      "It does not judge legal authority or article quality."
+    ]
+  }
+}

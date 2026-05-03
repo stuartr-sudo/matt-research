@@ -1,0 +1,33 @@
+{
+  "run_id": "content-research-full-2026-05-01T23-47-17-320Z-df62e142",
+  "run_dir": "/Users/stuarta/stitch/writing-system-runs/content-research-full-2026-05-01T23-47-17-320Z-df62e142",
+  "phase": "full",
+  "mode": "auto",
+  "query": "Can a manufacturer be liable if someone uses a product incorrectly?",
+  "source_count": 4,
+  "quality_report": {
+    "enough_sources": true,
+    "source_types": {
+      "current_source": 3,
+      "evergreen_source": 1
+    },
+    "duplicate_url_count": 0,
+    "duplicate_urls": [],
+    "min_content_length": 2117,
+    "max_content_length": 10987,
+    "required_term_hits": {
+      "manufacturer": 4,
+      "product": 4,
+      "misuse": 4,
+      "foreseeable": 4,
+      "warning": 4,
+      "liability": 4
+    },
+    "likely_usable_for_information_gatherer": true,
+    "notes": [
+      "Discovery excerpts are for human approval only.",
+      "Only full retrieved approved sources should be passed to the Information Gatherer.",
+      "This is a deterministic source-shape and relevance smoke test only."
+    ]
+  }
+}

@@ -1,0 +1,47 @@
+{
+  "run_id": "information-gatherer-test-2026-05-01T23-54-57-107Z-458b3c20",
+  "run_dir": "/Users/stuarta/stitch/writing-system-runs/information-gatherer-test-2026-05-01T23-54-57-107Z-458b3c20",
+  "model": "claude-opus-4-7",
+  "sources_file": "/Users/stuarta/stitch/writing-system-runs/content-research-full-2026-05-01T23-47-17-320Z-df62e142/01-retrieval/sources.json",
+  "source_count": 4,
+  "extracted_fact_count": 21,
+  "concrete_image_count": 7,
+  "open_loop_count": 4,
+  "payoff_count": 4,
+  "route_evidence": [
+    {
+      "route": "i_type_to_d_type_explainer",
+      "support_level": "strong"
+    },
+    {
+      "route": "d_type_to_i_type_investigative_backtrack",
+      "support_level": "weak"
+    },
+    {
+      "route": "news_presenting_hard_lead",
+      "support_level": "not_supported"
+    },
+    {
+      "route": "counter_intuitive_insight",
+      "support_level": "moderate"
+    },
+    {
+      "route": "transformation_story",
+      "support_level": "weak"
+    },
+    {
+      "route": "framework_list_explainer",
+      "support_level": "strong"
+    }
+  ],
+  "usage": {
+    "input_tokens": 13105,
+    "output_tokens": 9577,
+    "cache_read_input_tokens": 0,
+    "cache_creation_input_tokens": 0,
+    "cache_creation": {
+      "ephemeral_5m_input_tokens": 0,
+      "ephemeral_1h_input_tokens": 0
+    }
+  }
+}

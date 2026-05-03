@@ -1,0 +1,22 @@
+{
+  "run_id": "dry-writing-system-2026-05-01T23-47-13-077Z-b5196641",
+  "run_dir": "/Users/stuarta/stitch/writing-system-runs/dry-writing-system-2026-05-01T23-47-13-077Z-b5196641",
+  "status": "pass",
+  "research_mode": "fixture",
+  "source_count": 1,
+  "completed_sections": [
+    "sec_001_hook",
+    "sec_002_orientation",
+    "sec_003_setup",
+    "sec_004_curiosity_transition",
+    "sec_005_stakes",
+    "sec_006_mechanism",
+    "sec_007_examples",
+    "sec_008_complication",
+    "sec_009_final_build",
+    "sec_010_payoff",
+    "sec_011_exit"
+  ],
+  "assembled_article_path": "/Users/stuarta/stitch/writing-system-runs/dry-writing-system-2026-05-01T23-47-13-077Z-b5196641/05-assembled/article.md",
+  "note": "Dry run uses mock LLM stages. It proves schemas, loop mechanics, artifacts, and deterministic gates only."
+}

@@ -1,0 +1,508 @@
+
+ASSUREFUL
+
+THE STORY-DRIVEN EMAIL CAMPAIGN
+Real Stories. Real Risks. Real Conversations.
+
+10 Emails  |  14 Days  |  8 Segments
+168 Target Brands  |  Consumer Product Insurance
+
+Current as of April 2026
+
+assureful.com/apply
+
+Keaton Flanigan | Account Executive, Assureful
+
+The Philosophy Behind This Campaign
+
+These emails are not pitches. They are conversations.
+
+Every email is written as if Keaton genuinely found something interesting and wanted to share it with a fellow business owner. The tone is warm, curious, and helpful. We never lecture. We never use industry jargon. We tell stories, share facts they probably didn’t know, and let them connect the dots.
+
+The goal is simple: make the prospect think "I didn’t know that" at least once per email. That’s what earns the reply.
+
+What Makes This Convert
+
+1. Story first, product second. Every email opens with a real story, a surprising fact, or a "hey, I found this" moment. Assureful is mentioned at the end, briefly, as the solution.
+2. Zero jargon. No "GL", no "strict liability", no "premium audit". We say "business insurance", "coverage", "your insurer". Every email links to assureful.com/insurance-terminology for anyone who wants definitions.
+3. Customer-obsessed. Every sentence answers the question: "Why should I, a busy founder, care about this?" If a sentence doesn’t answer that, it’s cut.
+4. Real cases, real places. Buena Park, California. Southeast Texas. Tennessee. We use real locations and alias the brand names where needed to protect the storytelling.
+5. The Amazon angle. Many prospects don’t know that Amazon requires insurance once you hit $10,000/month in sales. If they’re selling on Amazon (or planning to), this is a wake-up call.
+6. Includes a standalone article. Email 3 links to a "7 Reasons" listicle article hosted on the Assureful blog. This gives the prospect something to read, share, and come back to.
+
+Campaign Schedule
+
+DAY
+ANGLE
+OPENING FEEL
+1
+The Coverage Gap Nobody Talks About
+"Hey, quick question about your insurance..."
+2
+A Real Story From California
+"I read about this case last week and it stuck with me..."
+3
+7 Reasons Article + Soft Share
+"We published something I think you’d find useful..."
+4
+The Amazon Insurance Requirement
+"Did you know Amazon can suspend your account for this?"
+5
+The What-If That Hits Home
+"Humour me for 30 seconds. Picture this..."
+6
+The Hidden Cost of Your Broker
+"I want to share something about how insurance pricing works..."
+7
+The Numbers Email
+"No pitch today. Just numbers. All real."
+8
+You Sold It, You’re Responsible
+"Something surprised me when I first learned about this..."
+10
+Category-Specific (Segment)
+"Here’s something specific to brands like yours..."
+12
+Gracious Exit
+"Last note from me. One fact worth knowing."
+
+Days 1 to 7: one email per day. Days 8 to 14: one email every other day.
+
+THE EMAILS
+
+DAY 1
+SUBJECT: quick question about [Company Name]’s insurance
+
+Hey [First Name],
+
+This is going to sound like a strange question, but bear with me:
+
+If [Company Name] had a monster sales month (say double what you expected), would your insurance still cover you?
+
+I ask because most product insurance policies are built on an estimate. When you buy the policy, you tell the insurer roughly how much you expect to sell that year. Your coverage is based on that number.
+
+Here’s the part most people don’t know: if your actual sales go above that estimate, your coverage doesn’t automatically go up with it. You could be completely exposed for every dollar above your estimate, and you wouldn’t know until you actually needed to make a claim.
+
+It’s one of those things that only becomes a problem on the worst possible day.
+
+I’m Keaton, from a company called Assureful. We do insurance differently for e-commerce brands: your premium is based on what you actually sold last month (we sync with your Shopify data), so your coverage always matches your real revenue. No estimates, no surprises.
+
+If you’re curious what that would look like for [Company Name], it takes about 60 seconds: assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: This email reframes the revenue-cap problem in plain English. No jargon. The prospect should finish reading thinking: "Wait, does MY policy have that problem?"
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 2
+SUBJECT: I read about this case last week and it stuck with me
+
+Hey [First Name],
+
+I came across a story last week that I haven’t been able to shake.
+
+In 2017, a family in Buena Park, California lost their two-year-old son. He climbed onto a dresser during naptime. It toppled over and he couldn’t get free. The dresser was a popular model from a major Scandinavian furniture chain (you’d recognise the name). His parents had bought it in 2008 and were loyalty members, but they never received any recall notice.
+
+The settlement was $46 million. It’s believed to be the largest child wrongful death award in U.S. history.
+
+Before that, three other families (in Pennsylvania, Minnesota, and Washington state) had already received $50 million combined for the exact same product.
+
+I’m not sharing this to be dramatic. I’m sharing it because it’s a reminder of how quickly a single product issue can become a life-changing legal event. And because most e-commerce brands I talk to are either underinsured, paying too much, or both.
+
+If you’ve ever wondered whether [Company Name]’s coverage actually matches your risk, it’s worth 60 seconds to check: assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: Real case. NPR, CBS News, 2020. We alias the brand ('major Scandinavian furniture chain') to keep the story grounded without it feeling like clickbait.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 3
+SUBJECT: we published something I think you’d find useful
+
+Hey [First Name],
+
+We just put together an article called "7 Reasons Every Product Brand Needs Insurance (Even If You Think You Don’t)" and honestly, a few of these surprised even me.
+
+A quick preview of what’s in it:
+
+1. You can be held responsible for a product you didn’t even make (just selling it is enough in most states).
+2. Amazon will suspend your account if you hit $10K/month in sales and don’t have coverage.
+3. Product recalls in the U.S. have jumped roughly 40% since 2020. Over 24 million products were pulled from shelves in the first seven months of 2025 alone.
+4. The average cost to defend a single product claim is around $75,000, even if you win.
+5. Your insurer can retroactively bill you (or deny your claim) if your sales exceeded what you estimated.
+6. If your manufacturer is overseas, lawyers will come after YOU, the seller, because you’re the easiest to reach.
+7. Most brands are paying for risk they don’t actually carry, because insurers lump all product types into the same category.
+
+Full article here: assureful.com/blog/7-reasons-product-brands-need-insurance
+
+Thought it might be relevant to [Company Name]. Let me know if any of it raises questions.
+
+- Keaton
+
+⚠ INTERNAL NOTE: This email drives traffic to the blog article. The listicle should be published at assureful.com/blog/7-reasons-product-brands-need-insurance BEFORE this campaign launches. The article itself should be 1,200 to 1,500 words, friendly tone, no jargon, with sources cited.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 4
+SUBJECT: did you know Amazon can shut you down for this?
+
+Hey [First Name],
+
+This one catches a lot of Shopify founders off guard, especially those who also sell on Amazon (or are thinking about it).
+
+Amazon requires every seller who hits $10,000 in monthly revenue to carry product insurance with at least $1 million in coverage. Once you cross that line, you have 30 days to show proof or they can suspend your account, freeze your payouts, and even ban you permanently.
+
+It’s buried in the terms of service that most people never read. But Amazon enforces it. I’ve talked to sellers who found out the hard way: mid-month, account frozen, cash locked up, scrambling to find a policy at the last minute.
+
+Even if you’re only on Shopify right now, Walmart has similar requirements. If you ever want to expand to those channels, having the right coverage in place already saves a lot of panic later.
+
+We built Assureful specifically for e-commerce brands. Coverage starts immediately, it’s billed monthly based on what you actually sold, and it meets all Amazon and Walmart compliance requirements out of the box.
+
+Worth a look if this is on your radar: assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: Amazon insurance requirement is real and enforced. Sources: Amazon Seller Central, The Hartford, Jungle Scout. The $10K/month threshold and 30-day deadline are verified as of 2026.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 5
+SUBJECT: picture this happening to [Company Name] tomorrow
+
+Hey [First Name],
+
+Humour me for 30 seconds. Picture this:
+
+It’s a regular Tuesday. A customer bought your best-selling product last week. Today their lawyer sends you a letter. The product caused an injury. Maybe a material your supplier switched without telling you. Maybe a one-in-a-thousand manufacturing defect. Doesn’t matter. You’re named in the claim.
+
+Here’s something most founders don’t realise: in most U.S. states, if you sold the product, you’re responsible. Even if you didn’t design it. Even if you didn’t make it. Even if the problem was entirely your manufacturer’s fault. If the manufacturer is overseas, lawyers go after the easiest target they can reach in an American court. That’s usually the brand that sold it.
+
+So you call your insurer. But remember: you estimated $500K in revenue when you bought the policy. You actually did $780K because you had a great year. Your insurer sees the gap and now there’s a question mark over whether your claim is even covered.
+
+This isn’t a made-up worst-case. This is how most product insurance policies actually work. And it’s why we built something different.
+
+With Assureful, your coverage is always matched to what you actually sold. No estimates to exceed. No nasty surprises on the worst day of your business life.
+
+assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: This is the emotional centrepiece of the campaign. The prospect should feel the scenario in their gut. No jargon, just a vivid story they can see themselves in.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 6
+SUBJECT: something about insurance pricing I think you should know
+
+Hey [First Name],
+
+I want to share something about how insurance pricing works behind the scenes. It’s one of those things that once you know, you can’t unknow.
+
+When most brands buy product insurance, they go through a broker. Here’s what actually happens:
+
+The broker takes your business details (revenue, what you sell, your history) and sends it to a bunch of insurance companies you’ve never heard of. Those companies now have your data. Permanently. The broker then picks a policy and adds their commission to your rate. You never see it as a line item. It’s just baked into the price you pay.
+
+So you’re paying a middleman markup, your business data has been shared with multiple companies you didn’t choose, and you have no idea what your rate would be without the extra layer.
+
+We do it differently. Assureful is the actual insurance company. No broker, no middleman, no hidden margin. We cover you directly. That’s a big part of why brands that switch to us save an average of 42%.
+
+If you’re curious what [Company Name] would actually pay without the middleman: assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: This email is about price transparency and data privacy. No jargon. The 42% stat is an Assureful claim; make sure it’s defensible.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 7
+SUBJECT: no pitch today. just numbers.
+
+Hey [First Name],
+
+I’m not going to try to sell you anything in this email. I just want to share some numbers I think every product brand founder should know. All real, all sourced.
+
+$46 million - what one family in Buena Park, California received after a furniture product killed their child (NPR, 2020)
+
+$7 million+ - average jury award in U.S. product injury cases that go to trial (Insurance Information Institute)
+
+$75,000 - average cost to defend a single product claim, even if you win
+
+40%+ - of all product injury claims in the U.S. are filed against small businesses
+
+376+ - product recalls issued in the U.S. by September 2025, breaking the all-time record (CPSC)
+
+850,000 - water bottles recalled in 2025 after lids ejected into customers’ faces, causing permanent vision loss
+
+$10,000/month - the Amazon sales threshold that triggers mandatory insurance. Miss it and they can freeze your account.
+
+That’s it. If any of those numbers make you want to double-check your coverage, it takes 60 seconds: assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: Pure data email. Let the numbers do the work. No selling. The CTA is soft and natural.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 8
+SUBJECT: something that surprised me about selling products online
+
+Hey [First Name],
+
+When I first started working in e-commerce insurance, something genuinely surprised me. I want to share it because I think it’s one of those things most founders don’t know until it’s too late.
+
+In most U.S. states, if a product injures someone, the person who SOLD it is just as responsible as the person who made it.
+
+You don’t have to be the manufacturer. You don’t have to be the designer. If your brand name is on the store, the listing, or the packaging, you’re in the legal firing line.
+
+Real example: in Southeast Texas, a mother sued a major online marketplace after her daughter swallowed a button battery from a TV remote sold by a third-party seller called "Shopping 7693" (a company based overseas that was nearly impossible to reach in American courts). The marketplace argued it just "fulfilled" the order. But the family’s lawyers named everyone in the chain.
+
+Now think about your own supply chain. If something goes wrong with a product you sell, and the manufacturer is in another country, the lawyers don’t fly to Shenzhen. They come to the brand with the American storefront. That’s you.
+
+This is exactly the kind of scenario that good product insurance is designed for. And it’s why it matters that your coverage is actually matched to your real sales, not an estimate from months ago.
+
+assureful.com/apply
+
+- Keaton
+
+⚠ INTERNAL NOTE: Explains strict liability / stream of commerce in plain English without ever using those terms. Real case from SE Texas court records, 2018.
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+DAY 10: Category-Specific Email
+
+This email is customised per segment. See segment section below for all 8 versions.
+The angle: "Hey, I noticed something specific to brands that sell [your product type]. Thought you’d want to know."
+Tone: sharing an insight, not selling. The prospect should think: "Huh, this person actually understands my business."
+
+
+DAY 12
+SUBJECT: last note from me
+
+Hey [First Name],
+
+I’ve sent a few emails and haven’t heard back. No hard feelings at all. I know insurance isn’t exactly the most exciting topic in someone’s inbox.
+
+I’ll leave you with one thing that’s stuck with me this year:
+
+In 2025, the U.S. government pulled more than 24 million consumer products off the market in just seven months. Everything from water bottles to baby bassinets to dumbbells. It broke every record they’d ever set. And 92% of the recalled products from overseas manufacturers were sold through online platforms, the same kind of platforms you and I use every day.
+
+The environment for selling physical products online has never been more intense. If that ever becomes worth a conversation (maybe around renewal time, or when you’re expanding to a new sales channel), I’m at keaton@assureful.com.
+
+Genuinely, [Company Name] is building something impressive. I hope it keeps going well.
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+STANDALONE ARTICLE
+
+Publish this at: assureful.com/blog/7-reasons-product-brands-need-insurance
+Link to this article from Email 3.
+
+7 Reasons Every Product Brand Needs Insurance (Even If You Think You Don’t)
+
+If you sell physical products online, insurance probably isn’t the first thing on your mind. You’re focused on inventory, marketing, customer experience, scaling. Insurance feels like a boring checkbox.
+But here’s the thing: when something goes wrong with a product (and statistically, it will at some point), insurance is the difference between a bad week and a business-ending event.
+Here are seven reasons to take it seriously, even if your products feel completely safe.
+
+1. You can be held responsible for a product you didn’t make.
+In most U.S. states, anyone in the chain of selling a product can be named in a lawsuit if that product causes an injury. You don’t need to be the manufacturer or the designer. If your name is on the store, the listing, or the invoice, you’re a target. And if the actual manufacturer is based overseas, lawyers will come for the most reachable person in the chain: the seller with the American storefront.
+
+2. Amazon will suspend your account without it.
+Once your Amazon store hits $10,000 in monthly sales, you have 30 days to provide proof of product insurance with at least $1 million in coverage. If you don’t, Amazon can freeze your payouts, suspend your listings, or permanently ban your account. Walmart has similar requirements. If you’re planning to sell on any major marketplace, insurance isn’t optional.
+
+3. Recalls are at an all-time high.
+Product recalls in the U.S. have surged roughly 40% since 2020. In just the first seven months of 2025, more than 24 million consumer products were pulled from the market. Water bottles, dumbbells, baby bassinets, garden hoses, ride-on toys. These aren’t obscure products from sketchy sellers. They were sold at Walmart, Target, Amazon, and through Shopify stores.
+
+4. The cost of a single claim can destroy a small business.
+The average cost of a single product injury claim is around $35,000. The average cost to defend yourself in court (even if you win) is around $75,000. And if it goes to trial? The average jury award in product injury cases exceeds $7 million. For context, the average settlement sits around $400,000. These are numbers that can end a small business overnight.
+
+5. Your insurer might not cover you if you grew faster than expected.
+Most product insurance policies are based on a revenue estimate you provide at the start of the year. If your actual sales exceed that estimate (which is a good problem to have), your coverage doesn’t automatically increase. Your insurer can retroactively bill you for the difference, or worse, dispute your claim entirely. You won’t find out until the day you actually need them.
+
+6. You might be paying too much because of how insurers price your category.
+Traditional insurers group products into broad categories. A handmade candle brand gets lumped in with industrial chemicals. A heritage leather goods company pays the same rate as a fast-fashion importer. Your actual risk has nothing to do with the rate you’re paying. You’re subsidising the riskiest products in your category.
+
+7. Your broker is taking a cut you can’t see.
+If you bought your insurance through a broker, their commission is built into your premium. You never see it as a line item. Your business data (revenue, product types, claims history) was also shared with multiple insurance companies you never chose. It’s standard practice, but it means you’re paying more than you need to and your data is out there.
+
+The bottom line: insurance isn’t just a compliance checkbox. It’s the thing that lets you keep building when something goes wrong. And if you’re going to have it anyway, you should make sure you’re not overpaying for coverage that might not actually protect you when it matters.
+
+Assureful is built specifically for e-commerce product brands. Coverage starts immediately, you pay based on what you actually sold last month, and there’s no middleman markup. See what it would cost for your brand: assureful.com/apply
+
+Segment-Specific Emails (Day 10)
+
+All 8 versions below. Tone: "I noticed something specific to your type of product..."
+
+Segment 1: Clothing (~69 brands)
+DAY 10
+SUBJECT: something specific to apparel brands and insurance pricing
+
+Hey [First Name],
+
+I noticed something specific to apparel brands that I wanted to flag.
+
+Most insurers lump all "clothing" companies into one bucket. A US-made heritage brand with a transparent supply chain gets the same rate as a fast-fashion importer cutting corners overseas. Your actual risk profile is completely different, but you’re paying the same price.
+
+We price at the individual product level across 33,000+ categories. For quality apparel brands, that almost always means a lower rate that reflects what you actually sell.
+
+Worth 60 seconds to check: assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 2: Accessories (~7 brands)
+DAY 10
+SUBJECT: I noticed something about how accessories brands get priced for insurance
+
+Hey [First Name],
+
+Bags, belts, hats, leather goods: this is one of the safest product categories out there from an insurance perspective. Simple construction, low injury risk, no ingredients that go on or in the body.
+
+Despite that, most insurers price accessories the same as everything else in "physical goods e-commerce". Your genuinely low risk doesn’t get reflected in your rate.
+
+We price based on what you actually sell. For accessories brands, that almost always means a meaningfully lower number.
+
+assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 3: Footwear (~16 brands)
+DAY 10
+SUBJECT: footwear insurance pricing has a quirk you should know about
+
+Hey [First Name],
+
+Here’s a pricing quirk specific to footwear: insurers see "footwear" and price for the broadest version of that category. Athletic shoes, industrial boots, mass-market imports. A heritage boot maker with quality construction and a clean track record is a completely different risk profile. But most insurers don’t make that distinction.
+
+We do. We look at what you actually sell and price accordingly.
+
+assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 4: Travel Bags (~17 brands)
+DAY 10
+SUBJECT: your bags don’t have electronics in them. your insurance rate says they do.
+
+Hey [First Name],
+
+Quick thing I wanted to flag about travel bag brands and insurance:
+
+Many insurers bake "electronics-carrying risk" into bag categories by default. If your products don’t contain electronics (and most travel bags don’t), you’re paying a premium for a risk that doesn’t apply to you.
+
+We price at the product level. assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 5: Home & Kitchen (~31 brands)
+DAY 10
+SUBJECT: a US-made pan and a $9 imported gadget paying the same insurance rate
+
+Hey [First Name],
+
+Something that bothers me about how home goods brands get priced for insurance:
+
+A handcrafted, US-made cast iron pan and a $9 imported kitchen gadget from an unknown factory get lumped into the same category. Same rate. Totally different risk. Quality brands like [Company Name] end up subsidising the cheapest, riskiest products in the category.
+
+We price at the individual product level across 33,000+ categories. assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 6: Outdoor (~10 brands)
+DAY 10
+SUBJECT: your insurer might think you run a rafting company
+
+Hey [First Name],
+
+Here’s something I see a lot with outdoor brands: insurers see "outdoor" and assume you’re running guided adventures. Rafting trips, climbing expeditions, that kind of thing. That carries real activity risk.
+
+[Company Name] sells a product. Your risk profile is much closer to an apparel brand than an outfitter. But most insurers don’t separate those categories.
+
+We assess what you actually sell, not the activity it’s associated with. assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 7: Beauty & Grooming (~7 brands)
+DAY 10
+SUBJECT: your clean ingredients are being priced like someone else’s chemical actives
+
+Hey [First Name],
+
+Insurance pricing for beauty and grooming brands varies more than almost any other category. The biggest factor is what’s in the product. A brand using clean, well-sourced ingredients is a completely different risk than one using aggressive chemical formulations.
+
+But most insurers see "personal care" and apply one rate to everyone. Clean-ingredient brands like [Company Name] pay a rate built for the highest-risk products in the category.
+
+We price at the product level. assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+Segment 8: Specialty (~10 brands)
+DAY 10
+SUBJECT: the "catch-all" insurance category is probably costing you money
+
+Hey [First Name],
+
+When your product doesn’t fit neatly into a standard category, insurers put you in a broad "catch-all" bucket. Pet accessories, lifestyle goods, EDC tools: all lumped together with products that have very different risk profiles.
+
+A well-made, thoughtfully designed product with a clean safety record shouldn’t be priced the same as everything else in the bucket.
+
+We look at what you actually sell. assureful.com/apply
+
+- Keaton
+
+Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation.
+
+
+Personalisation & Sending Notes
+
+[First Name] - Contact’s first name. Use "there" as fallback.
+[Company Name] - Brand name exactly as it appears.
+
+Cadence:
+Days 1 to 7: one email per day
+Days 8 to 14: one email every other day (Days 8, 10, 12)
+
+Rules:
+Day 10 email is segment-specific. Never swap across groups.
+Day 12 email is the exit. Do not add a pitch. It works because it doesn’t sell.
+Every stat is from a public source. If a prospect questions anything, point them to the source.
+Alert boxes (⚠) are internal notes for the sender. Do not include them in the email.
+
+Terminology Footnote:
+Every email ends with:
+
+"Not sure what a term means? We built a plain-English guide at assureful.com/insurance-terminology so nothing gets lost in translation."
+
+Suggested terms for the terminology page: product insurance, coverage limit, revenue estimate, premium, premium audit, underwriter, broker, claims-made vs. occurrence, additional insured, deductible, product recall, liability, indemnification.
+
+Pre-Launch Checklist:
+1. Publish the "7 Reasons" article at assureful.com/blog/7-reasons-product-brands-need-insurance
+2. Build the terminology page at assureful.com/insurance-terminology
+3. Verify the 42% savings claim is current and defensible
+4. QA all [First Name] and [Company Name] merge fields across all segments
+5. Set up tracking on assureful.com/apply to measure email-to-quote conversion by day

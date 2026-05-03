@@ -1,0 +1,2800 @@
+=== FILE: api/lib/fichteanWriter/index.js ===
+/**
+ * Fichtean Writer — Centralized, tool-aware writing engine.
+ *
+ * Entry point. Dispatches to format adapters based on the `format` param.
+ *
+ * Supported formats (Phase 1):
+ *   - 'shorts' — short-form video production packages (60-300s)
+ *
+ * Planned formats (Phase 2-3):
+ *   - 'linkedin_post'
+ *   - 'carousel'
+ *   - 'email_sequence'
+ *   - 'social_post'
+ *   - 'ad_google_rsa' | 'ad_linkedin' | 'ad_meta'
+ *
+ * Each format adapter accepts the same audience framing inputs:
+ *   - emotionalDriver: fear | identity | curiosity | injustice | wonder
+ *   - audienceAwareness: unaware | problem_aware | solution_aware | product_aware | most_aware
+ *   - deBonoLens: white | red | black | yellow | green | blue
+ *   - hatEvidence: { insights: [], raw_evidence: [] }
+ *
+ * All formats use Claude Opus 4.7 with tool_use + Zod validation.
+ */
+
+import { generateShorts } from './formats/shorts.js';
+import { generateLinkedIn } from './formats/linkedin_post.js';
+import { generateCarousel } from './formats/carousel.js';
+import { generateEmail } from './formats/email_sequence.js';
+import { generateSocial } from './formats/social_post.js';
+import { generateAdCopy } from './formats/ad_copy.js';
+import { extractAudienceFraming } from '../audienceResearchEngine.js';
+
+// Format registry — add new format adapters here as they come online.
+const FORMAT_ADAPTERS = {
+  shorts: generateShorts,
+  linkedin_post: generateLinkedIn,
+  carousel: generateCarousel,
+  email_sequence: generateEmail,
+  social_post: generateSocial,
+  ad_linkedin: (p) => generateAdCopy({ ...p, platform: 'linkedin' }),
+  ad_google_rsa: (p) => generateAdCopy({ ...p, platform: 'google' }),
+  ad_meta: (p) => generateAdCopy({ ...p, platform: 'meta' }),
+};
+
+export const SUPPORTED_FORMATS = Object.keys(FORMAT_ADAPTERS);
+
+/**
+ * Generate content via the Fichtean Writer.
+ *
+ * If the caller provides a brandProfile with audience_research data
+ * but has NOT set audienceAwareness/deBonoLens/hatEvidence, we
+ * auto-populate from the research. This is the zero-config path:
+ * run research once, then every generation automatically uses it.
+ *
+ * @param {object} params
+ * @param {string} params.format - 'shorts' | (more formats coming)
+ * @param {object} [params.brandProfile] - Brand profile with optional audience_research
+ * @param {object} [params.contentAngle] - Content angle (has emotional_driver)
+ * @param {string} [params.audienceAwareness] - Manual override for awareness stage
+ * @param {string} [params.deBonoLens] - Manual override for hat
+ * @param {object} [params.hatEvidence] - Manual override for evidence
+ * @param {...any} params - Format-specific params. See each adapter.
+ */
+export async function generate(params) {
+  const { format, ...rest } = params;
+
+  if (!format) {
+    throw new Error(`fichteanWriter.generate() requires a format. Supported: ${SUPPORTED_FORMATS.join(', ')}`);
+  }
+
+  const adapter = FORMAT_ADAPTERS[format];
+  if (!adapter) {
+    throw new Error(`Unknown format: ${format}. Supported: ${SUPPORTED_FORMATS.join(', ')}`);
+  }
+
+  // Auto-populate audience framing from brand research when available
+  // but ONLY if the caller hasn't already specified the framing manually.
+  const hasManualFraming = rest.audienceAwareness || rest.deBonoLens || rest.hatEvidence;
+  const hasResearchData = rest.brandProfile?.audience_research?.hats;
+
+  if (!hasManualFraming && hasResearchData) {
+    const framing = extractAudienceFraming({
+      audienceResearch: rest.brandProfile.audience_research,
+      emotionalDriver: rest.contentAngle?.emotional_driver || rest.emotionalDriver || null,
+      brandDomain: rest.brandProfile.brand_domain,
+    });
+    if (framing) {
+      rest.audienceAwareness = framing.awarenessKey;
+      rest.deBonoLens = framing.hatKey;
+      rest.hatEvidence = framing.hatEvidence;
+      console.log(`[fichteanWriter] Auto-populated audience framing from research: ${framing.hatKey}×${framing.awarenessKey} (${framing.hatEvidence?.raw_evidence?.length || 0} evidence items)`);
+    }
+  }
+
+  return adapter(rest);
+}
+
+// Re-export core primitives so callers can inspect/validate before calling generate().
+export * from './core/deBonoSchwartz.js';
+export * from './core/emotionalDrivers.js';
+export * from './core/postStructures.js';
+export {
+  UNIVERSAL_BANNED_PHRASES,
+  BANNED_OPENERS,
+  AI_CLICHES,
+  CTA_PATTERNS,
+  SELLING_PATTERNS,
+  HEDGING_WORDS,
+  SENTENCE_RULES,
+  buildCraftRulesSection,
+} from './core/craftRules.js';
+export {
+  validateBrandMode,
+  validateSentenceDiscipline,
+  validateBannedPhrases,
+  validateKicker,
+  runFullGate,
+  runMicroGate,
+} from './core/qualityGates.js';
+
+// Re-export the research bridge helper
+export { extractAudienceFraming } from '../audienceResearchEngine.js';
+
+export default { generate, SUPPORTED_FORMATS };
+
+
+=== FILE: api/lib/fichteanWriter/core/deBonoSchwartz.js ===
+/**
+ * DeBono × Schwartz — Audience framing primitives for the Fichtean Writer.
+ *
+ * Two frameworks that compose:
+ *
+ * 1. Schwartz's 5 Awareness Stages — WHERE the audience is on the journey
+ *    from "doesn't know the problem exists" to "knows your product solves it."
+ *    Determines what you CAN say. Unaware buyers can't be pitched features.
+ *    Most-aware buyers don't need the problem explained.
+ *
+ * 2. De Bono's Six Thinking Hats — WHAT LENS the writer uses to find
+ *    the angle on a given audience. Determines what you SHOULD say.
+ *    Same audience, different hat, completely different content.
+ *
+ * NOT every combination produces strong content. An UNAWARE audience
+ * + WHITE HAT (facts) is dead — facts don't land on people who don't
+ * know the problem is theirs. UNAWARE + RED HAT (feeling) is electric —
+ * you describe their feeling before they've named it.
+ *
+ * The HAT_AWARENESS_MATRIX encodes this. The writer consults it before
+ * accepting a caller's (hat, awareness) pair and refuses low-signal
+ * combinations unless explicitly overridden.
+ *
+ * CRITICAL DESIGN DECISION — RAW AMMUNITION OVER SUMMARIES:
+ * When the AudienceResearchEngine populates a brand's hat analysis,
+ * each hat stores verbatim quotes, real numbers, real stories — NOT
+ * analyst summaries. The writer is fed "$22,400 over eight months and
+ * got three leads" (Reddit comment, verbatim) — not "businesses worry
+ * about wasted ad spend." The difference is the difference between
+ * content that gets scrolled past and content that stops someone.
+ */
+
+// ─── SCHWARTZ'S 5 AWARENESS STAGES ──────────────────────────────────────────
+
+export const SCHWARTZ_AWARENESS_STAGES = {
+  unaware: {
+    key: 'unaware',
+    name: 'Unaware',
+    order: 1,
+    description: 'Audience does not know they have the problem. They are living with symptoms they have normalised — or they do not yet feel the pain acutely enough to name it.',
+    writer_instruction: 'Do NOT name the problem directly. Do NOT pitch anything. Your job is to make them FEEL the problem by describing a symptom they recognise as their own. The goal of the piece is a single thought in their head: "wait — that\'s me."',
+    hook_approach: 'Start with an observed symptom or a scene from their life. Not a claim, not a statistic — an image or feeling they know without knowing why.',
+    failure_mode: 'Teaching them what the problem is called. The moment you name the category, they file it as "not my problem" and move on.',
+    example_shift: 'NOT "You might have an undiagnosed ad spend leak." BUT "You run another campaign. The leads don\'t come. You tell yourself it\'s seasonality."',
+  },
+
+  problem_aware: {
+    key: 'problem_aware',
+    name: 'Problem-Aware',
+    order: 2,
+    description: 'Audience knows the problem exists and affects them. They feel the pain. They have NOT yet considered that a solution category exists — or they do not know what to call it.',
+    writer_instruction: 'Crystallise their existing frustration into a sentence they wish they had written themselves. Do NOT explain the problem to them (they already know it better than you). Do NOT jump to solutions. Make them feel finally understood.',
+    hook_approach: 'Voice the exact frustration in their own language. The sharper and more specific the framing, the more shareable the content.',
+    failure_mode: 'Explaining the problem they are already living. Condescension masquerading as education.',
+    example_shift: 'NOT "Many businesses overspend on paid acquisition." BUT "You have spent three months watching the CAC number climb and nothing in the reports explains it."',
+  },
+
+  solution_aware: {
+    key: 'solution_aware',
+    name: 'Solution-Aware',
+    order: 3,
+    description: 'Audience knows solution categories exist and is actively evaluating approaches. They are comparing options at the conceptual level — not specific vendors yet.',
+    writer_instruction: 'Differentiate your category. Surface the non-obvious trade-off between approaches. Show you understand the landscape they are navigating — the tools they have already tried, the advice they are tired of hearing.',
+    hook_approach: 'Challenge a common piece of category advice they are probably following. Reframe the problem in a way that changes which solution wins.',
+    failure_mode: 'Pitching your product inside category content. They are not ready yet — you will lose the trust.',
+    example_shift: 'NOT "Our platform solves this." BUT "The three approaches every team tries in order — and the one they arrive at too late."',
+  },
+
+  product_aware: {
+    key: 'product_aware',
+    name: 'Product-Aware',
+    order: 4,
+    description: 'Audience knows about your product (or products like it) and is evaluating whether to buy. Price, features, trust, fit — they are stress-testing.',
+    writer_instruction: 'Resolve objections. Demonstrate specific proof. Show the use case that mirrors their situation closely enough that they think "that is literally me." Aspirations and specificity land here more than any other stage.',
+    hook_approach: 'Case-study fragment. Customer quote. A specific outcome number tied to a specific scenario.',
+    failure_mode: 'Repeating features they have already read on your website. Generic testimonials with no texture.',
+    example_shift: 'NOT "Our customers love us." BUT "Ellie runs a four-person fitness brand. Her CAC dropped 41% in six weeks. Here is what she changed."',
+  },
+
+  most_aware: {
+    key: 'most_aware',
+    name: 'Most-Aware',
+    order: 5,
+    description: 'Audience is convinced but has not yet acted. They need a reason to move NOW, not later. Friction, inertia, and competing priorities are the real enemies here.',
+    writer_instruction: 'Reduce friction or create urgency — but NEVER fake urgency. Remove the last objection. Show the cost of one more week of waiting. Offer a specific, low-risk next step.',
+    hook_approach: 'A specific offer, a specific deadline, a specific cost of inaction. Or a one-line removal of the friction keeping them stuck.',
+    failure_mode: 'Classic marketing "limited time" pressure. Fake scarcity poisons the relationship they were about to buy into.',
+    example_shift: 'NOT "Act now!" BUT "The audit takes 20 minutes. If we find nothing, you get the 20 minutes back."',
+  },
+};
+
+// ─── DE BONO'S SIX THINKING HATS (refined for audience analysis) ────────────
+
+export const DE_BONO_HATS = {
+  white: {
+    key: 'white',
+    name: 'White Hat — Situation Facts',
+    icon: '⚪',
+    question: 'What is actually happening to them?',
+    description: 'Market facts, data about their situation, objectively true regardless of whether the audience is aware of them. "Meta CPMs rose 20% year-over-year" is White Hat whether any given prospect knows it or not.',
+    writer_instruction: 'Lead with a specific, verifiable data point about their world. Numbers, dates, rulings, industry shifts. The hook is the fact itself — cold, clean, no commentary. Let the implication land on the viewer instead of telling them what to feel about it.',
+    raw_evidence_type: 'Industry data, regulatory changes, market statistics, sourced reports — with publication date and source.',
+    failure_mode: 'Generic facts that could apply to any audience. Stating the obvious. Statistics without a specific stake for the viewer.',
+    content_pattern: 'Cold opener with a number. Escalation stacks additional data. Kicker reframes what the data means for them personally.',
+  },
+
+  red: {
+    key: 'red',
+    name: 'Red Hat — Feeling',
+    icon: '🔴',
+    question: 'What do they feel?',
+    description: 'Emotions, frustrations, the exact language they use when they talk about this with peers. Not the clean corporate framing — the raw sentence. "I am tired of watching my CAC climb while nobody can tell me why."',
+    writer_instruction: 'Write in their voice, using their words. Short fragmented sentences that sound like a confession or a complaint. The viewer should recognise the feeling immediately — they might have never said it out loud, but they have thought it exactly that way. Raw quotes from forums and reviews are gold here.',
+    raw_evidence_type: 'Verbatim quotes from Reddit, forum threads, reviews, support tickets, sales-call recordings. Tone-preserving — not paraphrased.',
+    failure_mode: 'Corporate emotion-naming ("frustrated," "overwhelmed"). Sympathy voice from outside the audience looking in. Writing ABOUT the feeling instead of FROM it.',
+    content_pattern: 'Hook is a feeling-in-their-words. Escalation stacks specific moments when the feeling hits. Kicker names the feeling for the first time in a way that validates it.',
+  },
+
+  black: {
+    key: 'black',
+    name: 'Black Hat — What Has Gone Wrong',
+    icon: '⚫',
+    question: 'What has gone wrong, or could go wrong?',
+    description: 'Past failures, objections, risks, scars. NOT just fears — also the things that have already happened that they refuse to repeat. The HVAC owner who paid $22,400 for three leads is not afraid — he is scarred. Risk assessments from inside the wound.',
+    writer_instruction: 'Use concrete failure stories with names, numbers, timelines. Past tense is often more powerful than hypothetical. A real outcome that happened to someone recognisable is worth ten warnings about what might happen.',
+    raw_evidence_type: 'Case studies with dollar amounts, real complaints, documented failures, post-mortems, objection patterns from sales calls.',
+    failure_mode: 'Hypothetical fear-mongering ("imagine if..."). Generic risk language that could apply to anyone. Creating anxiety without giving the viewer a way to feel agency.',
+    content_pattern: 'Hook is a specific cost or consequence already paid. Escalation shows how the failure unfolded step by step. Kicker transforms the wound into awareness.',
+  },
+
+  yellow: {
+    key: 'yellow',
+    name: 'Yellow Hat — Aspiration',
+    icon: '🟡',
+    question: 'What do they hope for?',
+    description: 'Desired outcomes, aspirations, the state they are actually trying to get to. Not the feature they want — the LIFE they want. A founder does not want better ad tooling; they want the feeling of a predictable month.',
+    writer_instruction: 'Paint the destination, not the vehicle. Sensory details of the outcome. What does their desk look like when the problem is solved? What does their Monday feel like? The aspiration must be specific enough that the viewer can imagine living in it.',
+    raw_evidence_type: 'Customer success stories with texture, quotes from people who "arrived," before/after descriptions that are sensory not abstract.',
+    failure_mode: 'Generic positivity ("success," "freedom," "scale"). Abstract benefits disconnected from the viewer\'s specific life. Aspirations so big they feel fake.',
+    content_pattern: 'Hook is a sensory fragment of the destination. Escalation shows the small daily shifts. Kicker places the viewer inside the destination without lecturing.',
+  },
+
+  green: {
+    key: 'green',
+    name: 'Green Hat — Non-Obvious Angle',
+    icon: '🟢',
+    question: 'What is the non-obvious angle?',
+    description: 'Lateral insights, reframes, the contrarian take that changes how the problem looks. The thing everyone gets wrong. The counterintuitive move. The connection nobody has drawn between this problem and something adjacent.',
+    writer_instruction: 'Start with a claim that contradicts the consensus in the audience\'s space. Back it with specific evidence. This is the most shareable hat because it gives the audience social currency — they forward it to feel informed. Green Hat content must be TRUE and DEFENSIBLE; a clever-sounding contrarian take that falls apart on inspection burns trust.',
+    raw_evidence_type: 'Original analysis, overlooked data points, cross-industry parallels, expert takes that contradict mainstream advice.',
+    failure_mode: 'Contrarian-for-contrarian-sake hot takes. Reframes that do not actually hold up to scrutiny. Being different instead of being right.',
+    content_pattern: 'Hook is the contrarian claim stated flatly. Escalation is evidence stacking. Climax is the reframe that makes the whole problem look different. Kicker gives the viewer the new frame in one quotable line.',
+  },
+
+  blue: {
+    key: 'blue',
+    name: 'Blue Hat — Decision-Making',
+    icon: '🔵',
+    question: 'How do they make decisions?',
+    description: 'Buying process, approval chain, triggers. Who signs off. What information they need before they can say yes. The budget cycle. The committee. The three questions their boss will ask them. The hidden stakeholder who can veto the deal silently.',
+    writer_instruction: 'Map the decision process explicitly. What is the sequence of steps from "aware of the problem" to "signed contract"? Content at this level arms the audience to navigate their own internal politics. It says: "we understand your world isn\'t just about what YOU want — here is how to get the others on board."',
+    raw_evidence_type: 'Buyer journey research, approval process documentation, common stakeholder objection patterns, win/loss analysis from sales.',
+    failure_mode: 'Assuming the audience makes decisions alone when they do not. Skipping over stakeholder dynamics. Speaking only to the economic buyer when three others have veto power.',
+    content_pattern: 'Hook names the decision-process friction. Escalation walks through stakeholder perspectives. Kicker gives the viewer a specific move that unblocks their path.',
+  },
+};
+
+// ─── HAT × AWARENESS COMPATIBILITY MATRIX ───────────────────────────────────
+
+/**
+ * Weight 0-5 for each (hat, awareness) combination.
+ *   5 = electric pairing, lead with this
+ *   4 = strong signal
+ *   3 = works, standard choice
+ *   2 = workable with skill, usually not first choice
+ *   1 = weak, avoid unless there is a specific reason
+ *   0 = dead combination, refuse unless explicitly overridden
+ *
+ * Each cell has a rationale. The writer consults the rationale when
+ * explaining its choice back to the caller.
+ */
+export const HAT_AWARENESS_MATRIX = {
+  unaware: {
+    white: { weight: 0, rationale: 'Facts do not land on people who do not know the problem is theirs. They file the data under "interesting but not about me" and scroll.' },
+    red:   { weight: 5, rationale: 'Electric pairing. Describe the feeling before they have named it. The response is "wait — that is me" and the awareness stage advances in a single beat.' },
+    black: { weight: 2, rationale: 'Risks can land if they are wrapped in a concrete story they can imagine themselves inside. Abstract risk does not work yet.' },
+    yellow:{ weight: 1, rationale: 'Aspirations without problem-awareness are just marketing. They have no tension to pull them forward into the content.' },
+    green: { weight: 3, rationale: 'A non-obvious frame can bypass the "not my problem" filter by making the audience curious about an adjacent idea.' },
+    blue:  { weight: 0, rationale: 'No decision process matters if they do not know they need to decide anything.' },
+  },
+  problem_aware: {
+    white: { weight: 3, rationale: 'Specific data validates what they already feel. Works well when paired with a verbatim quote.' },
+    red:   { weight: 5, rationale: 'Peak pairing for shareable hooks. Voice their frustration in their words and they forward it to every peer.' },
+    black: { weight: 5, rationale: 'Scarred-buyer content lands hardest here. They recognise the failure story and it raises the stakes on their own situation.' },
+    yellow:{ weight: 2, rationale: 'Aspiration is premature — they are still living in the problem. Show glimmers, not destinations.' },
+    green: { weight: 4, rationale: 'Reframing the problem they already feel changes which solution category wins. Strong for thought-leadership.' },
+    blue:  { weight: 1, rationale: 'They are not shopping for a solution yet — decision-process content is too early.' },
+  },
+  solution_aware: {
+    white: { weight: 4, rationale: 'Market-level data helps them evaluate approaches. Industry shifts, category-level trends.' },
+    red:   { weight: 3, rationale: 'The feeling is becoming fatigue from tool-hopping. Name that fatigue and you earn trust.' },
+    black: { weight: 4, rationale: 'Failure stories of specific approaches help them rule out categories. Case-based differentiation.' },
+    yellow:{ weight: 4, rationale: 'They want to picture the destination. Specific outcome stories land well.' },
+    green: { weight: 5, rationale: 'Peak pairing for category education. Contrarian takes on standard approaches move them toward your frame.' },
+    blue:  { weight: 3, rationale: 'Starting to matter — they are building the internal case. Give them the framing for that conversation.' },
+  },
+  product_aware: {
+    white: { weight: 2, rationale: 'Market data has diminishing returns here. They are comparing products, not categories.' },
+    red:   { weight: 2, rationale: 'Emotion is de-prioritised once they are stress-testing features. Still useful as a flavour, not a lead.' },
+    black: { weight: 3, rationale: 'Objection-resolution content works if it addresses specific concerns about your product.' },
+    yellow:{ weight: 5, rationale: 'Peak pairing. Customer success stories with texture close deals here. Their situation mirrored back at them.' },
+    green: { weight: 4, rationale: 'Non-obvious reasons your product wins the comparison. Reframes that make competitors irrelevant.' },
+    blue:  { weight: 5, rationale: 'Peak pairing. Arm them to sell the decision internally. Stakeholder talking points, approval hacks.' },
+  },
+  most_aware: {
+    white: { weight: 1, rationale: 'More data at this stage is noise. They already believe.' },
+    red:   { weight: 1, rationale: 'Emotional content is not the friction anymore. The friction is inertia.' },
+    black: { weight: 2, rationale: 'Cost-of-inaction framing can unstick them — if it is grounded, not pressure-y.' },
+    yellow:{ weight: 4, rationale: 'One more vivid picture of the outcome, or a testimonial from someone exactly like them.' },
+    green: { weight: 3, rationale: 'A reframe of the waiting itself ("the real risk is another quarter like this one").' },
+    blue:  { weight: 5, rationale: 'Peak pairing. Remove the specific procedural friction stopping them. "The audit takes 20 minutes" is Blue Hat.' },
+  },
+};
+
+// ─── LOOKUP HELPERS ──────────────────────────────────────────────────────────
+
+/**
+ * Get the compatibility weight and rationale for a (hat, awareness) pair.
+ */
+export function getHatAwarenessCompatibility(hatKey, awarenessKey) {
+  const stage = HAT_AWARENESS_MATRIX[awarenessKey];
+  if (!stage) throw new Error(`Unknown awareness stage: ${awarenessKey}`);
+  const cell = stage[hatKey];
+  if (!cell) throw new Error(`Unknown hat: ${hatKey}`);
+  return cell;
+}
+
+/**
+ * Suggest the best hat for a given awareness stage.
+ * Returns an array of { hatKey, weight, rationale } sorted high-to-low.
+ */
+export function suggestHatsForAwareness(awarenessKey) {
+  const stage = HAT_AWARENESS_MATRIX[awarenessKey];
+  if (!stage) throw new Error(`Unknown awareness stage: ${awarenessKey}`);
+  return Object.entries(stage)
+    .map(([hatKey, cell]) => ({ hatKey, ...cell }))
+    .sort((a, b) => b.weight - a.weight);
+}
+
+/**
+ * Validate a caller's requested (hat, awareness) pair.
+ * Returns { ok: boolean, weight, rationale, alternatives?: [...] }
+ * If weight < 2, ok=false and alternatives are suggested.
+ */
+export function validateHatAwarenessPairing(hatKey, awarenessKey, { allowLowSignal = false } = {}) {
+  const { weight, rationale } = getHatAwarenessCompatibility(hatKey, awarenessKey);
+  if (weight >= 2 || allowLowSignal) {
+    return { ok: true, weight, rationale };
+  }
+  const alternatives = suggestHatsForAwareness(awarenessKey)
+    .filter(alt => alt.weight >= 4)
+    .slice(0, 3);
+  return {
+    ok: false,
+    weight,
+    rationale,
+    alternatives,
+    refusal_message: `${hatKey.toUpperCase()} HAT × ${awarenessKey.toUpperCase()} is a low-signal pairing (weight ${weight}/5). ${rationale} Consider: ${alternatives.map(a => `${a.hatKey} (weight ${a.weight})`).join(', ')}.`,
+  };
+}
+
+/**
+ * Build a section of system prompt describing the audience framing
+ * for the writer. Injected after the niche/brand context.
+ */
+export function buildAudienceFramingSection({
+  awarenessKey,
+  hatKey,
+  hatEvidence = null, // { insights: [...], raw_evidence: [{ quote, source_url, source_type, verbatim, context }, ...] }
+  brandDomain = null,
+}) {
+  if (!awarenessKey && !hatKey) return '';
+
+  const stage = SCHWARTZ_AWARENESS_STAGES[awarenessKey];
+  const hat = DE_BONO_HATS[hatKey];
+  const { weight, rationale } = hatKey && awarenessKey
+    ? getHatAwarenessCompatibility(hatKey, awarenessKey)
+    : { weight: null, rationale: null };
+
+  let out = `\n═══ AUDIENCE FRAMING (DeBono × Schwartz) ═══\n\n`;
+
+  if (stage) {
+    out += `AWARENESS STAGE: ${stage.name} (${stage.order}/5)\n`;
+    out += `${stage.description}\n\n`;
+    out += `WRITER INSTRUCTION FOR THIS STAGE:\n${stage.writer_instruction}\n\n`;
+    out += `HOOK APPROACH: ${stage.hook_approach}\n`;
+    out += `FAILURE MODE TO AVOID: ${stage.failure_mode}\n\n`;
+  }
+
+  if (hat) {
+    out += `LENS: ${hat.name}\n`;
+    out += `The question this lens asks: ${hat.question}\n`;
+    out += `${hat.description}\n\n`;
+    out += `WRITER INSTRUCTION FOR THIS LENS:\n${hat.writer_instruction}\n\n`;
+    out += `CONTENT PATTERN: ${hat.content_pattern}\n`;
+    out += `FAILURE MODE TO AVOID: ${hat.failure_mode}\n\n`;
+  }
+
+  if (weight !== null) {
+    out += `COMPATIBILITY NOTE: This pairing has a signal weight of ${weight}/5. ${rationale}\n\n`;
+  }
+
+  if (hatEvidence?.raw_evidence?.length) {
+    out += `═══ RAW AMMUNITION — USE VERBATIM ═══\n`;
+    out += `The following are real quotes, numbers, and stories pulled from audience research for ${brandDomain || 'this audience'}. These are NOT summaries. They are the actual words people used. Weave specific quotes and numbers directly into your script — do NOT paraphrase them into corporate language. The specificity is what stops the scroll.\n\n`;
+    for (const ev of hatEvidence.raw_evidence) {
+      const quote = ev.verbatim ? `"${ev.quote}"` : ev.quote;
+      out += `- ${quote}`;
+      if (ev.source_type) out += ` [${ev.source_type}]`;
+      if (ev.context) out += ` — ${ev.context}`;
+      out += `\n`;
+    }
+    out += `\n`;
+  }
+
+  if (hatEvidence?.insights?.length) {
+    out += `SYNTHESISED INSIGHTS (use as orientation, not as content):\n`;
+    for (const insight of hatEvidence.insights) {
+      out += `- ${insight}\n`;
+    }
+    out += `\n`;
+  }
+
+  return out;
+}
+
+// ─── DEFAULT EXPORTS ─────────────────────────────────────────────────────────
+
+export default {
+  SCHWARTZ_AWARENESS_STAGES,
+  DE_BONO_HATS,
+  HAT_AWARENESS_MATRIX,
+  getHatAwarenessCompatibility,
+  suggestHatsForAwareness,
+  validateHatAwarenessPairing,
+  buildAudienceFramingSection,
+};
+
+
+=== FILE: api/lib/fichteanWriter/core/emotionalDrivers.js ===
+/**
+ * Emotional Drivers — The 5 psychological engines behind all Fichtean content.
+ *
+ * Originally defined in api/lib/brandMode.js. Moved here as the single source of
+ * truth for every format (Shorts, LinkedIn, Carousel, Email, Ads, Social).
+ *
+ * Each driver has:
+ *   - tension_mechanic: the structural engine that creates pull-through
+ *   - script_instruction: what the writer must do
+ *   - pacing_note: sentence rhythm that matches the driver
+ *   - failure_modes: predictable ways the driver gets mangled
+ *
+ * Design note: brandMode.js re-exports from here for backward-compatibility
+ * until all call sites have been migrated.
+ */
+
+export const EMOTIONAL_DRIVERS = {
+  // ── FEAR / LOSS AVERSION ──────────────────────────────────────────────
+  // Kahneman: losses feel ~2x stronger than equivalent gains.
+  fear: {
+    key: 'fear',
+    name: 'Fear / Loss Aversion',
+    description: 'Content that makes the viewer feel the weight of what they could lose. Cautionary tales, real consequences, hidden risks.',
+    tension_mechanic: 'The viewer discovers a risk they didn\'t know existed. Each beat reveals the risk is bigger/closer than they thought. The climax shows the full consequence. The kicker makes it personal.',
+    script_instruction: 'The story should follow a real or realistic scenario where things went wrong. Ground it in specific numbers, dates, and consequences. The viewer should finish thinking "that could be me." NEVER use generic fear-mongering — every claim must be factually grounded. The fear should feel like a revelation, not a threat.',
+    pacing_note: 'Decelerate toward the climax. Sentences get shorter. Each word carries more weight. Compression builds dread. The kicker is quiet and personal — a whisper, not a shout.',
+    sentence_rhythm: 'deceleration',
+    failure_modes: [
+      'Fear without specificity — "bad things can happen" means nothing',
+      'Fear without a path forward — the viewer should feel motivated, not helpless',
+      'Fear fatigue — if every video is scary, the audience stops watching',
+      'Exaggeration that undermines credibility — stick to real cases and real numbers',
+    ],
+    pairs_well_with_hat: ['black', 'white'],
+    pairs_well_with_awareness: ['problem_aware', 'solution_aware'],
+  },
+
+  // ── IDENTITY / ASPIRATION ─────────────────────────────────────────────
+  // Belk: people buy the version of themselves they want to be.
+  identity: {
+    key: 'identity',
+    name: 'Identity / Aspiration',
+    description: 'Content that makes the viewer categorize themselves and aspire to level up. The tension is self-recognition — "am I the amateur or the professional?"',
+    tension_mechanic: 'The hook presents a dichotomy (two types of people, two approaches, two outcomes). The escalation reveals what separates them — and it\'s not what the viewer expects. The climax shows the specific behavior or decision that defines the professional. The kicker makes the viewer choose which side they\'re on.',
+    script_instruction: 'Frame the content as a comparison between two approaches, two mindsets, or two types of people. NEVER be condescending about the "amateur" side — the viewer is probably there and you need them to feel motivated, not judged. The "professional" side should feel achievable, not elite. The brand\'s domain expertise should shine through the SPECIFICITY of the insight, not through self-promotion.',
+    pacing_note: 'Pivot in the middle. First half establishes the dichotomy. Second half forces the viewer to choose. The kicker is a mirror, not a warning. Parallel structure because the choice is binary.',
+    sentence_rhythm: 'pivot',
+    failure_modes: [
+      'Judging or shaming the viewer for being the "amateur" type',
+      'Making the "professional" side feel unachievable',
+      'Being vague about what actually differentiates the two types',
+      'Sounding like a LinkedIn thought leader — be specific and grounded',
+    ],
+    pairs_well_with_hat: ['yellow', 'green'],
+    pairs_well_with_awareness: ['solution_aware', 'product_aware'],
+  },
+
+  // ── CURIOSITY / EDUCATION ─────────────────────────────────────────────
+  // Loewenstein: curiosity is the discomfort of incomplete information.
+  curiosity: {
+    key: 'curiosity',
+    name: 'Curiosity / Education',
+    description: 'Content that reveals something the viewer didn\'t know about the domain. The tension is the information gap — "how is that possible?" or "why does it work that way?"',
+    tension_mechanic: 'The hook presents a surprising or counterintuitive fact. The escalation peels back layers — each beat reveals a deeper level of "how this actually works." The climax delivers the full picture. The kicker reframes what the viewer thought they knew.',
+    script_instruction: 'Lead with the most SURPRISING insight, not the most important one. The viewer needs to feel "wait, WHAT?" in the first 3 seconds. Then explain the mechanism clearly — the viewer should feel smarter by the end, not confused. Use analogies and specific examples. The brand\'s expertise is demonstrated through the DEPTH and ACCURACY of the explanation.',
+    pacing_note: 'Accelerate through escalation. Each revelation comes faster than the last. The information gap widens. The viewer is pulled forward by wanting to know, not by dreading what\'s next. The kicker reframes everything into a single insight that makes the whole video click.',
+    sentence_rhythm: 'acceleration',
+    failure_modes: [
+      'Starting with the obvious instead of the surprising',
+      'Explaining without grounding in specific examples',
+      'Being so educational it feels like a lecture — maintain conversational tone',
+      'Not connecting the knowledge back to the viewer\'s life',
+    ],
+    pairs_well_with_hat: ['green', 'white'],
+    pairs_well_with_awareness: ['problem_aware', 'solution_aware'],
+  },
+
+  // ── INJUSTICE / MORAL OUTRAGE ─────────────────────────────────────────
+  // Haidt: fairness/cheating is a universal moral trigger.
+  injustice: {
+    key: 'injustice',
+    name: 'Injustice / Moral Outrage',
+    description: 'Content that exposes something unfair in the domain. The tension is moral — "this shouldn\'t be happening." Extremely shareable because people want others to know.',
+    tension_mechanic: 'The hook presents a fact that feels wrong. The escalation reveals the system or structure that allows it. The climax shows who benefits and who loses. The kicker makes the viewer feel empowered to respond differently.',
+    script_instruction: 'Ground EVERY claim in verifiable facts. Injustice content that exaggerates or manipulates destroys brand credibility permanently. The outrage must be EARNED through evidence, not manufactured through rhetoric. Show the specific mechanism of unfairness — who profits, who pays, how the system enables it. The viewer should finish feeling informed and empowered, not just angry.',
+    pacing_note: 'Accumulate through evidence. Fact on fact on fact. Each one adds moral weight. The climax is not a scare — it is a quiet "and that\'s how it works." The system is the villain, never a person. Always punch up.',
+    sentence_rhythm: 'accumulation',
+    failure_modes: [
+      'Manufacturing outrage without evidence',
+      'Punching down — always punch up at systems/institutions, never at individuals',
+      'Leaving the viewer feeling helpless instead of empowered',
+      'Being preachy — present the facts and let the viewer feel the injustice themselves',
+    ],
+    pairs_well_with_hat: ['black', 'white'],
+    pairs_well_with_awareness: ['problem_aware', 'solution_aware'],
+  },
+
+  // ── WONDER / AWE ──────────────────────────────────────────────────────
+  // Keltner & Haidt: awe increases generosity and creates lasting positive brand association.
+  wonder: {
+    key: 'wonder',
+    name: 'Wonder / Awe',
+    description: 'Content that makes the viewer marvel at something in the domain. The tension is fascination — "how is this possible?" driven by wonder rather than confusion.',
+    tension_mechanic: 'The hook presents something beautiful, extraordinary, or almost impossible to believe. The escalation reveals the mechanism behind the wonder — each layer should deepen the awe, not diminish it. The climax shows the full scale or implications. The kicker connects the wonder to the viewer\'s own life.',
+    script_instruction: 'Lead with the most awe-inspiring detail. Use sensory language — make the viewer SEE, FEEL, or HEAR the wonder. The explanation of HOW it works should INCREASE the awe, not reduce it to mundane mechanics. The brand\'s domain expertise shines through the depth of understanding — showing the viewer something beautiful that only an expert would know to look for.',
+    pacing_note: 'Breathe. Longer pauses. Let the awe land. Do not rush the beautiful detail. The kicker makes the wonder personal — "this is happening inside you right now."',
+    sentence_rhythm: 'breathing',
+    failure_modes: [
+      'Explaining away the wonder — the mechanism should be MORE amazing than the surface',
+      'Being too abstract — ground the awe in specific, concrete details',
+      'No personal connection — "cool fact" isn\'t enough, connect it to the viewer\'s experience',
+      'Overusing superlatives — "the most amazing thing ever" means nothing. Show, don\'t label.',
+    ],
+    pairs_well_with_hat: ['green', 'yellow'],
+    pairs_well_with_awareness: ['unaware', 'problem_aware'],
+  },
+};
+
+/**
+ * Get a driver by key, throw if unknown.
+ */
+export function getDriver(key) {
+  const driver = EMOTIONAL_DRIVERS[key];
+  if (!driver) throw new Error(`Unknown emotional driver: ${key}. Valid: ${Object.keys(EMOTIONAL_DRIVERS).join(', ')}`);
+  return driver;
+}
+
+/**
+ * Build a system-prompt section describing the chosen driver.
+ * Used by all format adapters.
+ */
+export function buildDriverSection(driverKey) {
+  const driver = getDriver(driverKey);
+  return `═══ EMOTIONAL DRIVER: ${driver.name} ═══
+
+${driver.description}
+
+TENSION MECHANIC:
+${driver.tension_mechanic}
+
+SCRIPT INSTRUCTION:
+${driver.script_instruction}
+
+SENTENCE RHYTHM (match this cadence or the content feels templated):
+${driver.pacing_note}
+
+FAILURE MODES FOR THIS DRIVER:
+${driver.failure_modes.map(f => `- ${f}`).join('\n')}
+`;
+}
+
+export default { EMOTIONAL_DRIVERS, getDriver, buildDriverSection };
+
+
+=== FILE: api/lib/fichteanWriter/core/craftRules.js ===
+/**
+ * Craft Rules — Universal writing discipline applied across all formats.
+ *
+ * These rules were forged in the Shorts production engine (productionEngine.js)
+ * and generalised here. Each format adapter composes these rules with
+ * format-specific constraints (e.g. LinkedIn's 210-char "see more" fold,
+ * a Google RSA headline's 30-character ceiling).
+ */
+
+// ─── SENTENCE-LEVEL RULES ────────────────────────────────────────────────────
+
+export const SENTENCE_RULES = {
+  max_words_per_sentence: 15,
+  no_semicolons: true,
+  no_which_clauses: true,
+  prefer_fragments: true,
+  rule_text: `SENTENCE RULES (MANDATORY — violating these produces bad writing):
+- Every sentence UNDER 15 words. No exceptions.
+- NO semicolons. Ever. Break into two sentences.
+- NO "which" followed by a clause. Break into two sentences.
+- If a sentence has a comma + "and" + more info — break it into two sentences.
+- If a sentence has an em dash + a clause — consider breaking it.
+- Fragmented sentences are GOOD: "Crimson waterfalls. Glowing plants. Blocks that broke the game's own physics."
+- Each sentence should be its own micro-revelation.
+
+BAD: "In Java 1.17 a rare world-gen glitch created the 'Crimson Cascade' — it shows up in only 0.003% of worlds, and as of early 2026 only about 150 players ever documented finding it."
+GOOD: "In 2021, a player loaded a new world and found something impossible. Crimson waterfalls. Glowing plants that don't exist in the game's code. They posted screenshots. Almost nobody believed them."`,
+};
+
+// ─── BANNED PHRASES AND PATTERNS ─────────────────────────────────────────────
+
+export const UNIVERSAL_BANNED_PHRASES = [
+  'But here\'s where it gets interesting',
+  'And that\'s not even the weird part',
+  'And that\'s not even the strangest part',
+  'Now pay attention to this part',
+  'What nobody expected was',
+  'It remains one of',
+  'One-of-a-kind specimen',
+];
+
+export const BANNED_OPENERS = [
+  'Turns out', // overused kicker opener
+  'Let me tell you about',
+  'In this video',
+  'Today we\'re going to',
+  'So basically',
+  'Interestingly enough',
+];
+
+export const AI_CLICHES = [
+  'landscape', // "the landscape of"
+  'leverage',
+  'delve into',
+  'tapestry',
+  'it\'s important to note',
+  'in the realm of',
+  'navigate the complexities',
+  'unlock the potential',
+  'elevate your',
+  'supercharge',
+];
+
+export const CTA_PATTERNS = [
+  'link in bio', 'sign up', 'get started', 'learn more at', 'visit our',
+  'check out our', 'subscribe to', 'follow us', 'join our', 'download our',
+  'use code', 'promo code', 'discount', 'free trial', 'click the link',
+  'tap the link', 'head to our', 'available at', 'shop now', 'buy now',
+  'order now', 'get yours', 'limited time', 'act now', 'don\'t miss',
+  'comment', 'save this', 'like and subscribe', 'pause here', 'replay',
+  'if this helped you',
+];
+
+export const SELLING_PATTERNS = [
+  'our product', 'our service', 'our platform', 'our solution', 'our tool',
+  'our app', 'our team', 'our company', 'we offer', 'we provide',
+  'we built', 'we created', 'we designed', 'we help', 'we make',
+  'you should buy', 'you should try', 'you should use',
+];
+
+export const HEDGING_WORDS = [
+  'might',
+  'could',
+  'perhaps',
+  'possibly',
+  'somewhat',
+  'relatively',
+  'arguably',
+];
+
+// ─── CONNECTOR RULES ─────────────────────────────────────────────────────────
+
+export const CONNECTOR_RULES = `THE CONNECTOR RULE: Write connectors that feel like the NEXT THING A FASCINATED PERSON WOULD SAY. Not a signpost. Not a formula. The natural next breath.
+
+How to write a great connector:
+1. SPECIFIC to the content. "Then the second photo loaded" belongs to THIS story and no other.
+2. CARRIES INFORMATION, not just signals a transition. "The timeline didn't match" advances the story. "Now pay attention to this part" is an empty instruction.
+3. MATCHES THE NICHE TONE. Horror whispers. Finance calculates. Science marvels.
+4. NEVER the same phrase twice in one piece. If you reach for the same connector pattern, the content isn't escalating enough — fix the content, not the connector.
+
+HARD RULES:
+- At least 3 connectors per piece, ALL DIFFERENT from each other
+- NEVER use any banned connector phrase
+- If a connector could work in ANY piece about ANY topic, it's too generic. Rewrite it to be specific to THIS story.`;
+
+// ─── RICHNESS VS CUTTING ─────────────────────────────────────────────────────
+
+export const RICHNESS_RULES = `RICHNESS IS NOT FILLER
+
+Concision means no WASTED words. It does NOT mean fewest possible words. A piece that's technically tight but feels thin is worse than one that takes an extra 10 seconds to ground you in a scene.
+
+FILLER (cut these):
+- "So basically what happened was..."
+- "It's important to note that..."
+- "Interestingly enough..."
+- Repeating something already said
+- Adjectives that don't add information ("very," "really," "incredibly")
+
+RICHNESS (keep these):
+- Sensory details that put the viewer IN the scene ("A kitchen table, a laptop, and a wholesale deal from Guangzhou")
+- The human moment before the crisis that makes the viewer identify with the character
+- The second piece of evidence that transforms a claim into a pattern
+- The folklore connection that makes a modern story feel ancient
+- The specific number that makes a vague threat concrete
+- The [BEAT] pause that lets a revelation land instead of rushing past it
+
+A richer piece with one layer of story will always outperform a thinner piece that's technically tight but emotionally flat. When in doubt, add a LAYER — don't trim to the bone.`;
+
+// ─── SPECIFICITY OVER ADJECTIVES ─────────────────────────────────────────────
+
+export const SPECIFICITY_RULES = `SPECIFICITY OVER ADJECTIVES
+
+"Terrifying" tells me nothing.
+"Too thin. Too tall. Standing at the end of streets where nobody should be." — that's terror through DETAIL.
+
+- Horror: Describe the wrong detail, not the emotion.
+- Finance: Give the exact number, not "a lot."
+- Science: Give the comparison, not "really big."
+- History: Name the person's age and what they were doing, not "a brave soldier."
+
+The label is always weaker than the detail.`;
+
+// ─── COMPOSITION HELPERS ─────────────────────────────────────────────────────
+
+/**
+ * Build the full "craft rules" section of a system prompt.
+ * Can be customised per format by passing extra banned phrases or adjusting
+ * which sections are included.
+ */
+export function buildCraftRulesSection({
+  extraBannedPhrases = [],
+  extraBannedOpeners = [],
+  includeConnectorRules = true,
+  includeRichness = true,
+  includeSpecificity = true,
+  format = 'long_form', // long_form | compact | micro (for Ads)
+} = {}) {
+  const banned = [...UNIVERSAL_BANNED_PHRASES, ...extraBannedPhrases];
+  const bannedOpeners = [...BANNED_OPENERS, ...extraBannedOpeners];
+
+  const sections = [];
+
+  // Sentence rules — apply at all scales
+  sections.push(`═══ WRITING VOICE — THE #1 RULE ═══
+
+Read every sentence aloud. If it sounds like a textbook, rewrite it until it sounds like SPEECH.
+
+${SENTENCE_RULES.rule_text}`);
+
+  // Connector rules — for long-form content
+  if (includeConnectorRules && format !== 'micro') {
+    sections.push(`═══ CONNECTIVE TISSUE ═══
+
+${CONNECTOR_RULES}`);
+  }
+
+  // Banned phrases
+  sections.push(`═══ BANNED PHRASES — NEVER USE ═══
+${banned.map(p => `  - "${p}"`).join('\n')}
+
+BANNED OPENERS — NEVER start a hook, kicker, or section with:
+${bannedOpeners.map(p => `  - "${p}..."`).join('\n')}
+
+BANNED CTA LANGUAGE (kicker/close):
+- Any direct CTA: "comment", "save", "like", "subscribe", "follow", "pause here", "replay", "link in bio"
+- Any fourth-wall break instructing the viewer to do something
+
+BANNED AI CLICHES:
+${AI_CLICHES.map(p => `  - "${p}"`).join('\n')}`);
+
+  // Specificity
+  if (includeSpecificity) {
+    sections.push(`═══ ${SPECIFICITY_RULES}`);
+  }
+
+  // Richness — not relevant for micro ad copy
+  if (includeRichness && format !== 'micro') {
+    sections.push(`═══ ${RICHNESS_RULES}`);
+  }
+
+  return sections.join('\n\n');
+}
+
+export default {
+  SENTENCE_RULES,
+  UNIVERSAL_BANNED_PHRASES,
+  BANNED_OPENERS,
+  AI_CLICHES,
+  CTA_PATTERNS,
+  SELLING_PATTERNS,
+  HEDGING_WORDS,
+  CONNECTOR_RULES,
+  RICHNESS_RULES,
+  SPECIFICITY_RULES,
+  buildCraftRulesSection,
+};
+
+
+=== FILE: api/lib/fichteanWriter/core/postStructures.js ===
+/**
+ * Post Structures — The 6 Fichtean-compressed structures used across
+ * LinkedIn / Social / Carousel posts and adaptable to Ad copy.
+ *
+ * Previously duplicated between linkedinProductionEngine.js and
+ * socialProductionEngine.js. Single source of truth here.
+ *
+ * Each structure compresses the Fichtean Curve into a pattern
+ * appropriate for short-form written content where the reader
+ * scrolls in a feed and decides within 2 seconds whether to stop.
+ */
+
+export const POST_STRUCTURES = {
+  paradox: {
+    key: 'paradox',
+    name: 'The Paradox',
+    one_liner: 'Two things that shouldn\'t both be true, but are.',
+    pattern: [
+      'HOOK: State both truths side by side. Raw, no explanation.',
+      'CONTEXT: Deepen the tension — why these two facts feel impossible together.',
+      'ESCALATION: Reveal the mechanism that makes the paradox real.',
+      'PAYOFF: The reframe that resolves the tension without killing it.',
+      'CLOSE: A one-line identity-shaped choice.',
+    ],
+    works_best_for: ['curiosity', 'injustice', 'wonder'],
+    example_hook: 'You got a raise this year. And you\'re making less money.',
+    failure_mode: 'Either truth sounds fake. If the viewer thinks "that can\'t be real" instead of "how can both be true?" — rewrite both lines.',
+  },
+
+  evidence_stack: {
+    key: 'evidence_stack',
+    name: 'Evidence Stack',
+    one_liner: 'Three specific facts that make the conclusion inevitable.',
+    pattern: [
+      'HOOK: A claim that sounds provocative or counterintuitive.',
+      'FACT 1: The first piece of evidence, with a specific number or source.',
+      'FACT 2: The second piece of evidence that shifts interpretation.',
+      'FACT 3: The third piece that closes the case.',
+      'CLOSE: Name the pattern in one line.',
+    ],
+    works_best_for: ['injustice', 'fear', 'curiosity'],
+    example_hook: 'Three things every Amazon seller agreement does that nobody reads.',
+    failure_mode: 'Weak or generic facts. If any fact could be from any other industry, cut it. Every fact must be specific to the audience\'s world.',
+  },
+
+  story_pivot: {
+    key: 'story_pivot',
+    name: 'Story Pivot',
+    one_liner: 'A specific moment, then the pivot that changed everything.',
+    pattern: [
+      'HOOK: A single sensory moment from a real situation.',
+      'SETUP: One sentence of context — who, where, what was at stake.',
+      'PIVOT: The moment it flipped. One sentence. No padding.',
+      'OUTCOME: The consequence, in specifics not abstractions.',
+      'CLOSE: The lesson as a mirror for the reader.',
+    ],
+    works_best_for: ['fear', 'identity', 'wonder'],
+    example_hook: '2019. A kitchen table, a laptop, and a wholesale deal from Guangzhou.',
+    failure_mode: 'Generic narrator voice. If the story could be told about anyone, it isn\'t grounded enough. Name details that the specific audience will recognise.',
+  },
+
+  myth_killer: {
+    key: 'myth_killer',
+    name: 'Myth Killer',
+    one_liner: 'The thing everyone in your space believes — that is wrong.',
+    pattern: [
+      'HOOK: State the myth as if quoting popular opinion.',
+      'WEDGE: The specific counter-evidence that breaks the myth.',
+      'EXPLANATION: Why the myth persists — what\'s in it for whoever spreads it.',
+      'TRUTH: The actual answer, backed by evidence.',
+      'CLOSE: The one-line reframe that stays with the reader.',
+    ],
+    works_best_for: ['injustice', 'curiosity', 'identity'],
+    example_hook: 'Everyone says low CPMs are the goal.',
+    failure_mode: 'The "myth" is a strawman. If no one actually believes the thing you\'re killing, you\'re just rehearsing obvious points. Pick a real belief your audience holds.',
+  },
+
+  framework: {
+    key: 'framework',
+    name: 'Framework',
+    one_liner: 'A named pattern or system the reader can apply.',
+    pattern: [
+      'HOOK: Name the framework in one line.',
+      'STAGE 1: The first step, with a tell — how the reader knows they\'re here.',
+      'STAGE 2: The second step, with the specific transition.',
+      'STAGE 3: The third step, with the payoff.',
+      'CLOSE: Where the reader is right now in the framework — and what to do next.',
+    ],
+    works_best_for: ['identity', 'curiosity'],
+    example_hook: 'Most founders are stuck in Stage 2. They don\'t know it.',
+    failure_mode: 'Generic frameworks. "3 Steps to Success" is noise. A framework earns attention by naming stages specific to the audience\'s world.',
+  },
+
+  quiet_confession: {
+    key: 'quiet_confession',
+    name: 'Quiet Confession',
+    one_liner: 'An admission the reader has felt but never said out loud.',
+    pattern: [
+      'HOOK: A raw, personal-sounding confession in the first person.',
+      'CONTEXT: The situation that produced the feeling.',
+      'UNIVERSALISATION: "This is not just me" — the pattern revealed.',
+      'INSIGHT: What the confession means for the reader.',
+      'CLOSE: One line that validates the reader\'s own unspoken version.',
+    ],
+    works_best_for: ['identity', 'fear', 'injustice'],
+    example_hook: 'I stopped reviewing our CAC report. I already knew what it said.',
+    failure_mode: 'Manufactured vulnerability that reads performative. If the confession sounds crafted for engagement rather than real, it backfires. The sharper rule: write what your audience has thought but never typed.',
+  },
+};
+
+/**
+ * Get a post structure by key.
+ */
+export function getPostStructure(key) {
+  const s = POST_STRUCTURES[key];
+  if (!s) throw new Error(`Unknown post structure: ${key}. Valid: ${Object.keys(POST_STRUCTURES).join(', ')}`);
+  return s;
+}
+
+/**
+ * Suggest the best structures for a given emotional driver.
+ */
+export function suggestStructuresForDriver(driverKey) {
+  return Object.values(POST_STRUCTURES)
+    .filter(s => s.works_best_for.includes(driverKey))
+    .map(s => s.key);
+}
+
+/**
+ * Build a system-prompt section explaining the chosen post structure.
+ */
+export function buildPostStructureSection(structureKey) {
+  const s = getPostStructure(structureKey);
+  return `═══ POST STRUCTURE: ${s.name} ═══
+
+${s.one_liner}
+
+PATTERN:
+${s.pattern.map((p, i) => `${i + 1}. ${p}`).join('\n')}
+
+EXAMPLE HOOK: "${s.example_hook}"
+
+FAILURE MODE TO AVOID: ${s.failure_mode}`;
+}
+
+export default { POST_STRUCTURES, getPostStructure, suggestStructuresForDriver, buildPostStructureSection };
+
+
+=== FILE: api/lib/fichteanWriter/core/qualityGates.js ===
+/**
+ * Quality Gates — Post-generation validators.
+ *
+ * These run AFTER generation and return an array of violations.
+ * They do NOT block output — they annotate. The UI shows violations
+ * as warnings the user can decide to fix.
+ *
+ * Composable: a caller picks which gates to run depending on format.
+ */
+
+import {
+  UNIVERSAL_BANNED_PHRASES,
+  BANNED_OPENERS,
+  AI_CLICHES,
+  CTA_PATTERNS,
+  SELLING_PATTERNS,
+  HEDGING_WORDS,
+} from './craftRules.js';
+
+/**
+ * A violation record.
+ * { type, severity: 'critical'|'warning'|'info', message, match? }
+ */
+
+// ─── GATE: BRAND MODE ────────────────────────────────────────────────────────
+
+/**
+ * Scan text for brand-mode violations: brand name, CTAs, selling language.
+ */
+export function validateBrandMode(text, brandName) {
+  const violations = [];
+  const lower = text.toLowerCase();
+
+  if (brandName && lower.includes(brandName.toLowerCase())) {
+    violations.push({
+      type: 'brand_name',
+      severity: 'critical',
+      message: `Brand name "${brandName}" appears in the content. Brand-mode content must never name the brand.`,
+      match: brandName,
+    });
+  }
+
+  for (const pattern of CTA_PATTERNS) {
+    if (lower.includes(pattern)) {
+      violations.push({
+        type: 'cta',
+        severity: 'critical',
+        message: `CTA language detected: "${pattern}". Brand-mode content must not contain CTAs.`,
+        match: pattern,
+      });
+    }
+  }
+
+  for (const pattern of SELLING_PATTERNS) {
+    if (lower.includes(pattern)) {
+      violations.push({
+        type: 'selling',
+        severity: 'warning',
+        message: `Selling language detected: "${pattern}". Brand-mode content should not reference the brand directly.`,
+        match: pattern,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ─── GATE: SENTENCE DISCIPLINE ───────────────────────────────────────────────
+
+/**
+ * Flag sentences over the word limit, semicolons, "which" clauses.
+ */
+export function validateSentenceDiscipline(text, { maxWords = 15 } = {}) {
+  const violations = [];
+  // Split on sentence-ending punctuation while preserving context for errors
+  const sentences = text
+    .replace(/\[BEAT\]/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+
+  for (const sentence of sentences) {
+    const cleaned = sentence.replace(/[^\w\s'-]/g, '');
+    const wordCount = cleaned.split(/\s+/).filter(Boolean).length;
+
+    if (wordCount > maxWords) {
+      violations.push({
+        type: 'sentence_too_long',
+        severity: 'warning',
+        message: `Sentence is ${wordCount} words (limit ${maxWords}): "${sentence.slice(0, 80)}${sentence.length > 80 ? '...' : ''}"`,
+        match: sentence,
+      });
+    }
+
+    if (sentence.includes(';')) {
+      violations.push({
+        type: 'semicolon',
+        severity: 'warning',
+        message: `Semicolon found — split into two sentences: "${sentence.slice(0, 80)}${sentence.length > 80 ? '...' : ''}"`,
+        match: sentence,
+      });
+    }
+
+    if (/\b,\s*which\b/i.test(sentence)) {
+      violations.push({
+        type: 'which_clause',
+        severity: 'info',
+        message: `",which" clause detected — consider splitting: "${sentence.slice(0, 80)}${sentence.length > 80 ? '...' : ''}"`,
+        match: sentence,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ─── GATE: BANNED PHRASES ────────────────────────────────────────────────────
+
+export function validateBannedPhrases(text) {
+  const violations = [];
+  const lower = text.toLowerCase();
+
+  for (const phrase of UNIVERSAL_BANNED_PHRASES) {
+    if (lower.includes(phrase.toLowerCase())) {
+      violations.push({
+        type: 'banned_phrase',
+        severity: 'warning',
+        message: `Overused phrase: "${phrase}". Rewrite with a content-driven connector.`,
+        match: phrase,
+      });
+    }
+  }
+
+  for (const cliche of AI_CLICHES) {
+    if (lower.includes(cliche.toLowerCase())) {
+      violations.push({
+        type: 'ai_cliche',
+        severity: 'warning',
+        message: `AI-cliché word: "${cliche}". Replace with specific language.`,
+        match: cliche,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ─── GATE: KICKER / CLOSING LINE ─────────────────────────────────────────────
+
+export function validateKicker(kickerText) {
+  const violations = [];
+  const lower = kickerText.toLowerCase().trim();
+
+  for (const opener of BANNED_OPENERS) {
+    if (lower.startsWith(opener.toLowerCase())) {
+      violations.push({
+        type: 'kicker_opener',
+        severity: 'warning',
+        message: `Kicker starts with overused opener: "${opener}". Vary the opening.`,
+        match: opener,
+      });
+    }
+  }
+
+  // Check for fourth-wall breaks and CTAs in the kicker specifically
+  for (const pattern of CTA_PATTERNS) {
+    if (lower.includes(pattern)) {
+      violations.push({
+        type: 'kicker_cta',
+        severity: 'critical',
+        message: `Kicker contains CTA language: "${pattern}". Kickers must stay inside the narrative.`,
+        match: pattern,
+      });
+    }
+  }
+
+  return violations;
+}
+
+// ─── GATE: HEDGING ───────────────────────────────────────────────────────────
+
+export function validateHedging(text) {
+  const violations = [];
+  const lower = ` ${text.toLowerCase()} `;
+  for (const word of HEDGING_WORDS) {
+    const regex = new RegExp(`\\b${word}\\b`, 'g');
+    const matches = lower.match(regex);
+    if (matches && matches.length > 0) {
+      violations.push({
+        type: 'hedging',
+        severity: 'info',
+        message: `Hedging word "${word}" appears ${matches.length}x — prefer specific claims.`,
+        match: word,
+      });
+    }
+  }
+  return violations;
+}
+
+// ─── COMPOSED GATES ──────────────────────────────────────────────────────────
+
+/**
+ * Run every gate relevant to a long-form Fichtean piece (Short, carousel, email).
+ */
+export function runFullGate({
+  text,
+  kickerText = null,
+  brandName = null,
+  maxWords = 15,
+}) {
+  const violations = [];
+  violations.push(...validateSentenceDiscipline(text, { maxWords }));
+  violations.push(...validateBannedPhrases(text));
+  violations.push(...validateHedging(text));
+  if (kickerText) violations.push(...validateKicker(kickerText));
+  if (brandName) violations.push(...validateBrandMode(text, brandName));
+
+  const critical = violations.filter(v => v.severity === 'critical').length;
+  const warning = violations.filter(v => v.severity === 'warning').length;
+  const info = violations.filter(v => v.severity === 'info').length;
+
+  return {
+    violations,
+    summary: { critical, warning, info, total: violations.length },
+    passed: critical === 0,
+  };
+}
+
+/**
+ * Run a lightweight gate appropriate for micro copy (ads, single-line hooks).
+ * Skips sentence-length (headlines are intentionally tight) and hedging.
+ */
+export function runMicroGate({ text, brandName = null }) {
+  const violations = [];
+  violations.push(...validateBannedPhrases(text));
+  if (brandName) violations.push(...validateBrandMode(text, brandName));
+  return {
+    violations,
+    summary: {
+      critical: violations.filter(v => v.severity === 'critical').length,
+      warning: violations.filter(v => v.severity === 'warning').length,
+      info: 0,
+      total: violations.length,
+    },
+    passed: violations.filter(v => v.severity === 'critical').length === 0,
+  };
+}
+
+export default {
+  validateBrandMode,
+  validateSentenceDiscipline,
+  validateBannedPhrases,
+  validateKicker,
+  validateHedging,
+  runFullGate,
+  runMicroGate,
+};
+
+
+=== FILE: api/lib/fichteanWriter/formats/shorts.js ===
+/**
+ * Shorts format adapter for the Fichtean Writer.
+ *
+ * Delegates generation to `api/lib/productionEngine.js` (which remains the
+ * canonical Shorts engine — battle-tested, full character-reference system,
+ * visual-mode branching). This adapter's job is to:
+ *
+ * 1. Accept the unified `generate()` input shape and map it onto
+ *    `generateProductionPackage()`.
+ * 2. Thread the new audience framing (awarenessKey, hatKey, hatEvidence)
+ *    through to the system prompt.
+ * 3. Return the production package unchanged — the Shorts pipeline
+ *    downstream of generation (character injection, beat processing) is
+ *    preserved exactly.
+ *
+ * Why not move the full engine here? The Shorts system prompt is tightly
+ * coupled to niche blueprints, kinetic/comic modes, character references,
+ * and the post-processing step that injects character descriptions into
+ * visual prompts. Rewriting all of that in a single commit is high-risk
+ * for zero user-visible benefit. We migrate incrementally: the core
+ * modules are now the source of truth for craft rules, drivers, gates,
+ * and audience framing, and the engine imports from them.
+ */
+
+import { generateProductionPackage } from '../../productionEngine.js';
+import { runFullGate } from '../core/qualityGates.js';
+import { validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+
+/**
+ * Generate a Shorts production package via the centralized Fichtean Writer.
+ *
+ * @param {object} params
+ * @param {string} params.topic - Topic/subject for the video
+ * @param {string} params.niche - Niche key (e.g. 'ai_tech_news')
+ * @param {object} params.keys - API keys bundle
+ * @param {string} [params.brandUsername] - For cost logging
+ * @param {string} [params.storyContext] - Optional real-world story context
+ * @param {boolean} [params.creativeMode] - Push boundaries
+ * @param {object} [params.brandProfile] - Brand profile (brand-mode only)
+ * @param {object} [params.contentAngle] - Selected content angle (brand-mode only)
+ * @param {('video'|'kinetic'|'comic')} [params.visualMode]
+ * @param {number} [params.targetDurationSeconds]
+ * @param {string} [params.emotionalDriver] - Override driver (fear/identity/curiosity/injustice/wonder)
+ * @param {string} [params.audienceAwareness] - Schwartz stage (unaware/problem_aware/solution_aware/product_aware/most_aware)
+ * @param {string} [params.deBonoLens] - Hat key (white/red/black/yellow/green/blue)
+ * @param {object} [params.hatEvidence] - { insights: [], raw_evidence: [] } from AudienceResearchEngine
+ * @param {boolean} [params.allowLowSignal] - Override the hat×awareness compatibility refusal
+ * @param {boolean} [params.runQualityGate] - Run post-generation validators (default true)
+ */
+export async function generateShorts(params) {
+  const {
+    audienceAwareness,
+    deBonoLens,
+    hatEvidence,
+    allowLowSignal = false,
+    runQualityGate = true,
+    brandProfile,
+    ...rest
+  } = params;
+
+  // Validate hat × awareness pairing if both specified
+  let pairingInfo = null;
+  if (audienceAwareness && deBonoLens) {
+    pairingInfo = validateHatAwarenessPairing(deBonoLens, audienceAwareness, { allowLowSignal });
+    if (!pairingInfo.ok) {
+      const err = new Error(pairingInfo.refusal_message);
+      err.code = 'LOW_SIGNAL_PAIRING';
+      err.alternatives = pairingInfo.alternatives;
+      throw err;
+    }
+  }
+
+  // Delegate to the canonical Shorts engine, passing audience framing through
+  const pkg = await generateProductionPackage({
+    ...rest,
+    brandProfile,
+    _audienceFraming: {
+      awarenessKey: audienceAwareness,
+      hatKey: deBonoLens,
+      hatEvidence,
+      brandDomain: brandProfile?.brand_domain,
+    },
+  });
+
+  // Optional post-generation quality gate
+  let gateResult = null;
+  if (runQualityGate && pkg.narration_full) {
+    const lastBeat = pkg.beats?.[pkg.beats.length - 1];
+    const kickerText = lastBeat?.beat_type === 'kicker' ? lastBeat.voiceover : null;
+    gateResult = runFullGate({
+      text: pkg.narration_full,
+      kickerText,
+      brandName: brandProfile?.brand_name || null,
+      maxWords: 15,
+    });
+  }
+
+  return {
+    ...pkg,
+    _format: 'shorts',
+    _audience_framing: pairingInfo ? {
+      awareness: audienceAwareness,
+      hat: deBonoLens,
+      pairing_weight: pairingInfo.weight,
+      pairing_rationale: pairingInfo.rationale,
+    } : null,
+    _quality_gate: gateResult,
+  };
+}
+
+export default { generateShorts };
+
+
+=== FILE: api/lib/fichteanWriter/formats/linkedin_post.js ===
+/**
+ * LinkedIn Post format adapter for the Fichtean Writer.
+ * Delegates to api/lib/linkedinProductionEngine.js with audience framing + pairing validation.
+ */
+import { generateLinkedInPosts } from '../../linkedinProductionEngine.js';
+import { validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+
+export async function generateLinkedIn(params) {
+  const { audienceAwareness, deBonoLens, hatEvidence, allowLowSignal = false, brandProfile, ...rest } = params;
+
+  if (audienceAwareness && deBonoLens) {
+    const pairing = validateHatAwarenessPairing(deBonoLens, audienceAwareness, { allowLowSignal });
+    if (!pairing.ok) {
+      const err = new Error(pairing.refusal_message);
+      err.code = 'LOW_SIGNAL_PAIRING';
+      err.alternatives = pairing.alternatives;
+      throw err;
+    }
+  }
+
+  return generateLinkedInPosts({
+    ...rest,
+    brandProfile,
+    _audienceFraming: {
+      awarenessKey: audienceAwareness,
+      hatKey: deBonoLens,
+      hatEvidence,
+      brandDomain: brandProfile?.brand_domain,
+    },
+  });
+}
+
+export default { generateLinkedIn };
+
+
+=== FILE: api/lib/fichteanWriter/formats/carousel.js ===
+/**
+ * Carousel format adapter for the Fichtean Writer.
+ * Delegates to api/lib/carouselProductionEngine.js with audience framing + pairing validation.
+ */
+import { generateCarouselContent } from '../../carouselProductionEngine.js';
+import { validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+
+export async function generateCarousel(params) {
+  const { audienceAwareness, deBonoLens, hatEvidence, allowLowSignal = false, brandProfile, ...rest } = params;
+
+  if (audienceAwareness && deBonoLens) {
+    const pairing = validateHatAwarenessPairing(deBonoLens, audienceAwareness, { allowLowSignal });
+    if (!pairing.ok) {
+      const err = new Error(pairing.refusal_message);
+      err.code = 'LOW_SIGNAL_PAIRING';
+      err.alternatives = pairing.alternatives;
+      throw err;
+    }
+  }
+
+  return generateCarouselContent({
+    ...rest,
+    brandProfile,
+    _audienceFraming: {
+      awarenessKey: audienceAwareness,
+      hatKey: deBonoLens,
+      hatEvidence,
+      brandDomain: brandProfile?.brand_domain,
+    },
+  });
+}
+
+export default { generateCarousel };
+
+
+=== FILE: api/lib/fichteanWriter/formats/email_sequence.js ===
+/**
+ * Email Sequence format adapter for the Fichtean Writer.
+ * Delegates to api/lib/emailProductionEngine.js with audience framing + pairing validation.
+ */
+import { generateEmailSequence } from '../../emailProductionEngine.js';
+import { validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+
+export async function generateEmail(params) {
+  const { audienceAwareness, deBonoLens, hatEvidence, allowLowSignal = false, brandProfile, ...rest } = params;
+
+  if (audienceAwareness && deBonoLens) {
+    const pairing = validateHatAwarenessPairing(deBonoLens, audienceAwareness, { allowLowSignal });
+    if (!pairing.ok) {
+      const err = new Error(pairing.refusal_message);
+      err.code = 'LOW_SIGNAL_PAIRING';
+      err.alternatives = pairing.alternatives;
+      throw err;
+    }
+  }
+
+  return generateEmailSequence({
+    ...rest,
+    brandProfile,
+    _audienceFraming: {
+      awarenessKey: audienceAwareness,
+      hatKey: deBonoLens,
+      hatEvidence,
+      brandDomain: brandProfile?.brand_domain,
+    },
+  });
+}
+
+export default { generateEmail };
+
+
+=== FILE: api/lib/fichteanWriter/formats/social_post.js ===
+/**
+ * Social Post format adapter for the Fichtean Writer.
+ * Delegates to api/lib/socialProductionEngine.js with audience framing + pairing validation.
+ */
+import { generateSocialPosts } from '../../socialProductionEngine.js';
+import { validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+
+export async function generateSocial(params) {
+  const { audienceAwareness, deBonoLens, hatEvidence, allowLowSignal = false, brandProfile, ...rest } = params;
+
+  if (audienceAwareness && deBonoLens) {
+    const pairing = validateHatAwarenessPairing(deBonoLens, audienceAwareness, { allowLowSignal });
+    if (!pairing.ok) {
+      const err = new Error(pairing.refusal_message);
+      err.code = 'LOW_SIGNAL_PAIRING';
+      err.alternatives = pairing.alternatives;
+      throw err;
+    }
+  }
+
+  return generateSocialPosts({
+    ...rest,
+    brandProfile,
+    _audienceFraming: {
+      awarenessKey: audienceAwareness,
+      hatKey: deBonoLens,
+      hatEvidence,
+      brandDomain: brandProfile?.brand_domain,
+    },
+  });
+}
+
+export default { generateSocial };
+
+
+=== FILE: api/lib/fichteanWriter/formats/ad_copy.js ===
+/**
+ * Ad Copy format adapter for the Fichtean Writer.
+ *
+ * Replaces the three separate hardcoded system prompts in api/ads/generate.js
+ * with a single Claude Opus 4.7 engine that enforces Fichtean micro-arcs,
+ * emotional drivers, and audience framing in ad copy.
+ *
+ * Key insight: a Google RSA headline CAN be a Fichtean hook if it contains
+ * a paradox or contradiction. "Your raise costs you money." The Fichtean
+ * Curve compresses — it doesn't disappear — at micro scale.
+ *
+ * Platform-specific constraints (char limits, CTA enums, formatting) are
+ * composed into the system prompt based on the `platform` param.
+ */
+
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { zodToJsonSchema } from 'zod-to-json-schema';
+import { logCost } from '../../costLogger.js';
+import { buildAudienceFramingSection, validateHatAwarenessPairing } from '../core/deBonoSchwartz.js';
+import { buildDriverSection } from '../core/emotionalDrivers.js';
+import { runMicroGate } from '../core/qualityGates.js';
+
+// ─── PER-PLATFORM ZOD SCHEMAS ───────────────────────────────────────────────
+
+const LinkedInVariation = z.object({
+  introText: z.string().describe('Main post body. Max 600 chars. Hook → context → payoff → CTA line. Use \\n\\n between paragraphs.'),
+  headline: z.string().describe('Below-image text. Max 200 chars. Punchy, benefit-focused. Should feel like a KICKER that reframes the introText.'),
+  description: z.string().describe('Supporting text below headline. Max 300 chars. Reinforces the value prop from a different angle.'),
+  cta: z.enum(['Apply Now', 'Download', 'Get Quote', 'Learn More', 'Sign Up', 'Subscribe', 'Register', 'Request Demo', 'Contact Us']),
+  image_brief: z.string().describe('1-sentence visual description. Subject + setting + mood. Must match the SPECIFIC angle of THIS variation\'s copy.'),
+  emotional_driver: z.enum(['fear', 'identity', 'curiosity', 'injustice', 'wonder']).describe('Primary driver used'),
+  hook_technique: z.string().describe('Which Fichtean technique was used in the hook: paradox, contradiction, information_gap, specificity_signal, or confession'),
+});
+
+const LinkedInAdSchema = z.object({
+  variations: z.array(LinkedInVariation).min(3).max(3),
+});
+
+const GoogleRSASchema = z.object({
+  headlines: z.array(z.string()).min(15).max(15).describe('15 headlines, each MAX 30 characters. Diverse: brand, benefits, features, CTAs, numbers, questions.'),
+  descriptions: z.array(z.string()).min(4).max(4).describe('4 descriptions, each MAX 90 characters. Different value propositions.'),
+  image_brief: z.string().describe('1-sentence visual description for the display image.'),
+  headline_strategy: z.string().describe('Brief note on which headlines use which Fichtean techniques (paradox, specificity, question hook, etc.)'),
+});
+
+const MetaVariation = z.object({
+  primaryText: z.string().describe('Main text above image. Hook in first 125 chars (above fold). Can be longer. Use \\n\\n between short paragraphs.'),
+  headline: z.string().describe('Bold text below image. Max 40 chars. Action-oriented.'),
+  description: z.string().describe('Below headline. Max 30 chars. Supporting info.'),
+  cta: z.enum(['Book Now', 'Contact Us', 'Download', 'Get Offer', 'Get Quote', 'Learn More', 'Shop Now', 'Sign Up', 'Watch More']),
+  image_brief: z.string().describe('1-sentence visual description. Subject + setting + mood. Must match THIS variation\'s angle.'),
+  emotional_driver: z.enum(['fear', 'identity', 'curiosity', 'injustice', 'wonder']).describe('Primary driver used'),
+  hook_technique: z.string().describe('Fichtean technique in the first 5 words'),
+});
+
+const MetaAdSchema = z.object({
+  variations: z.array(MetaVariation).min(3).max(3),
+});
+
+const SCHEMAS = {
+  linkedin: { schema: LinkedInAdSchema, toolName: 'linkedin_ad_copy' },
+  google: { schema: GoogleRSASchema, toolName: 'google_rsa_copy' },
+  meta: { schema: MetaAdSchema, toolName: 'meta_ad_copy' },
+};
+
+// ─── SYSTEM PROMPT ──────────────────────────────────────────────────────────
+
+function buildAdSystemPrompt({ platform, emotionalDriver, audienceFramingSection, brandGuidelines }) {
+  const driverSection = emotionalDriver ? buildDriverSection(emotionalDriver) : '';
+
+  return `You are an ad copy engine powered by the Fichtean Curve. Every ad you write — even a 30-character headline — contains narrative tension.
+
+═══ THE FICHTEAN MICRO-ARC ═══
+
+Traditional ads inform. Fichtean ads CREATE AN OPEN LOOP the viewer cannot ignore.
+
+Even at ad scale, the Fichtean Curve applies:
+- HOOK: A contradiction, paradox, or information gap in the first line. "Your raise costs you money." "73% of teams skip this step." "The safest investment destroyed $2.1T."
+- ESCALATION: Each subsequent element deepens the tension, not just restates it.
+- PAYOFF: The headline or final line REFRAMES what the hook promised.
+
+A LinkedIn introText (600 chars) has room for a real mini-arc: hook paragraph → context → payoff → CTA. A Google RSA headline (30 chars) compresses to a single paradox or specificity-signal that creates the loop. A Meta primaryText hooks in 5 words then earns the "See more" click.
+
+The ad as a SYSTEM tells a story: primaryText opens the loop, image deepens it, headline closes it with a reframe. Never write these elements in isolation — they are BEATS in a compressed narrative.
+
+═══ WRITING VOICE ═══
+
+Read every line aloud. If it sounds like a press release, rewrite it.
+
+MANDATORY RULES:
+- Every sentence under 15 words. Fragments are fine.
+- NO semicolons. NO "which" clauses. Break into two lines.
+- NO em dashes or en dashes. Hyphens (-) only.
+- NO AI clichés: "landscape", "navigate", "leverage", "robust", "delve", "tapestry", "game-changer", "cutting-edge", "revolutionize", "unlock", "supercharge", "empower", "elevate", "seamless"
+- NO filler: "In today's world", "Let's dive in", "Here's the thing"
+- NO hedging: "might", "could potentially", "it's possible that"
+- NO emojis, NO hashtags
+- SPECIFICITY IS EVERYTHING: "Revenue hit $4.2M" beats "Revenue grew". "In 14 days" beats "fast". "73% of teams" beats "many teams".
+
+═══ CRITICAL — NO FABRICATION ═══
+
+NEVER invent customer names, testimonials, statistics, or success stories. If RESEARCH CONTEXT or KNOWLEDGE BASE is provided, you may reference facts from it. If not, write about benefits in general terms. All claims must be traceable to the product description or research provided.
+
+═══ EMOTIONAL DRIVERS ═══
+
+Every variation must use an emotional driver. The 3 variations should use DIFFERENT drivers for angle diversity.
+
+${driverSection}
+
+The driver determines:
+- FEAR: Hook with a hidden risk. Decelerate. "No insurance. No legal fund. No way out."
+- IDENTITY: Hook with a dichotomy. "There are two types of..." Pivot. "Which one are you?"
+- CURIOSITY: Hook with an information gap. Accelerate. "How is that possible?"
+- INJUSTICE: Hook with a fact that feels wrong. Accumulate evidence. "This shouldn't be legal."
+- WONDER: Hook with something remarkable. Breathe. Let the detail land.
+
+${audienceFramingSection || ''}
+
+${platform === 'linkedin' ? `═══ PLATFORM: LINKEDIN ═══
+
+LinkedIn Sponsored Content. B2B professionals.
+
+introText (max 600 chars):
+- Structure as a mini Fichtean arc: Hook line\\n\\nContext/problem\\n\\nPayoff/solution\\n\\nCTA line
+- Use \\n\\n between paragraphs. Never a wall of text.
+- Hook line must work in the feed preview (first ~150 chars)
+- Final line is a standalone CTA sentence
+
+headline (max 200 chars): The KICKER. Reframes what the introText promised.
+description (max 300 chars): Different angle on the value prop. NOT a restatement.
+
+Generate 3 variations, each with a DIFFERENT emotional driver and angle.
+` : ''}${platform === 'google' ? `═══ PLATFORM: GOOGLE RSA ═══
+
+Responsive Search Ad. Google assembles combinations of your headlines + descriptions.
+
+15 headlines (MAX 30 characters EACH — hard limit, count carefully):
+- At least 3 headlines as Fichtean hooks (paradox, contradiction, information gap)
+- At least 2 headlines with specific numbers/stats
+- At least 1 headline as a question
+- At least 2 headlines as direct CTAs
+- At least 2 headlines featuring the brand/product name
+- NO exclamation marks (Google policy)
+- NO ALL CAPS words
+- Each headline MUST be unique — no restatements
+
+4 descriptions (MAX 90 characters EACH):
+- Each expands a different value proposition
+- At least 1 uses FEAR framing, 1 uses CURIOSITY, 1 uses IDENTITY
+- Specific: numbers, time-to-value, outcomes
+
+Google combines these randomly — every headline must work with every description.
+` : ''}${platform === 'meta' ? `═══ PLATFORM: META (Facebook/Instagram) ═══
+
+Feed ads. Scroll-stopping visuals. Conversational, not corporate.
+
+primaryText: Hook in first 125 chars (above fold). Use \\n\\n for short paragraphs after.
+- First 5 words are everything. If they don't stop the scroll, nothing else matters.
+- Structure: Hook → pain point → solution glimpse → CTA nudge
+
+headline (max 40 chars): Bold, action-oriented. Below the image.
+description (max 30 chars): Short supporting info.
+
+Generate 3 variations:
+- Variation 1: Emotional hook (fear or identity)
+- Variation 2: Practical/specific (curiosity or data)
+- Variation 3: Social proof or contrarian angle (injustice or wonder)
+` : ''}
+${brandGuidelines ? `═══ BRAND VOICE GUIDELINES ═══\n${brandGuidelines}\n` : ''}
+═══ QUALITY GATES ═══
+
+□ Every headline/hook uses a specific Fichtean technique (paradox, contradiction, information gap, specificity signal, confession)
+□ No two variations use the same emotional driver
+□ Every claim is specific — numbers, names, percentages. Not vague assertions.
+□ Zero AI clichés, zero filler, zero hedging
+□ Character limits respected (count carefully for Google RSA headlines)
+□ No fabricated testimonials, statistics, or case studies
+□ Image briefs match the SPECIFIC angle of each variation's copy
+□ The ad as a system (text + headline) creates an open loop → close pattern`;
+}
+
+// ─── MAIN GENERATION FUNCTION ───────────────────────────────────────────────
+
+/**
+ * Generate ad copy using Claude Opus 4.7 with Fichtean micro-arcs.
+ *
+ * @param {object} params
+ * @param {string} params.platform - 'linkedin' | 'google' | 'meta'
+ * @param {object} params.campaign - { product_description, name, landing_url, target_audience, objective, writing_style }
+ * @param {string} [params.brandContext] - Formatted brand context string
+ * @param {string} [params.brandGuidelines] - Brand voice guidelines from Doubleclicker
+ * @param {string} [params.ragContext] - RAG knowledge chunks
+ * @param {string} [params.webResearch] - Exa web research
+ * @param {string} [params.writingStyle] - 'default' | 'storytelling' | 'data_driven' | 'conversational' | 'professional'
+ * @param {string} [params.emotionalDriver] - Override driver for all variations
+ * @param {object} [params._audienceFraming] - { awarenessKey, hatKey, hatEvidence, brandDomain }
+ * @param {string} [params.username] - For cost logging
+ * @returns {Promise<object>} Platform-specific parsed copy data
+ */
+export async function generateAdCopy({
+  platform,
+  campaign,
+  brandContext = null,
+  brandGuidelines = null,
+  ragContext = null,
+  webResearch = null,
+  writingStyle = 'default',
+  emotionalDriver = null,
+  _audienceFraming = null,
+  username = null,
+}) {
+  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  if (!anthropicKey) throw new Error('ANTHROPIC_API_KEY env var required for ad copy generation');
+
+  const client = new Anthropic({ apiKey: anthropicKey });
+  const schemaConfig = SCHEMAS[platform];
+  if (!schemaConfig) throw new Error(`Unsupported ad platform: ${platform}`);
+
+  // Build audience framing section
+  let audienceFramingSection = null;
+  if (_audienceFraming?.awarenessKey || _audienceFraming?.hatKey) {
+    audienceFramingSection = buildAudienceFramingSection(_audienceFraming);
+  }
+
+  const systemPrompt = buildAdSystemPrompt({
+    platform,
+    emotionalDriver,
+    audienceFramingSection,
+    brandGuidelines,
+  });
+
+  // Build user message (same context as before, but fed to Claude not OpenAI)
+  const userParts = [
+    `Product/Service: ${campaign.product_description || campaign.name}`,
+    campaign.landing_url ? `Landing URL: ${campaign.landing_url}` : null,
+    campaign.target_audience ? `Target Audience: ${campaign.target_audience}` : null,
+    campaign.objective ? `Campaign Objective: ${campaign.objective}` : null,
+    brandContext || null,
+    ragContext ? `\nKNOWLEDGE BASE — Real facts about this product/industry:\n${ragContext}` : null,
+    webResearch ? `\nWEB RESEARCH — Additional real information:\n${webResearch}` : null,
+    writingStyle !== 'default' ? `\nWRITING STYLE EMPHASIS: ${writingStyle}. Lean into this style while maintaining Fichtean structure.` : null,
+  ].filter(Boolean);
+
+  const userMessage = userParts.join('\n') + `\n\nGenerate the ${platform} ad copy now. Make every word count.`;
+
+  // Convert Zod schema for Claude tool_use
+  const jsonSchema = zodToJsonSchema(schemaConfig.schema, { target: 'openApi3' });
+  const toolInputSchema = jsonSchema.definitions?.[Object.keys(jsonSchema.definitions || {})[0]] || jsonSchema;
+
+  const response = await client.messages.create({
+    model: 'claude-opus-4-7',
+    max_tokens: 4096,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userMessage }],
+    tools: [{
+      name: schemaConfig.toolName,
+      description: `Output ${platform} ad copy with Fichtean micro-arcs and emotional drivers.`,
+      input_schema: toolInputSchema,
+    }],
+    tool_choice: { type: 'tool', name: schemaConfig.toolName },
+  });
+
+  const toolUseBlock = response.content.find(b => b.type === 'tool_use');
+  if (!toolUseBlock) throw new Error(`Claude did not return ${platform} ad copy`);
+
+  const result = toolUseBlock.input;
+
+  // Log cost
+  if (response.usage) {
+    logCost({
+      username: username || 'unknown',
+      category: 'anthropic',
+      operation: `ads_generate_${platform}`,
+      model: 'claude-opus-4-7',
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+    }).catch(() => {});
+  }
+
+  // Run quality gate
+  let allText = '';
+  if (platform === 'google') {
+    allText = [...(result.headlines || []), ...(result.descriptions || [])].join(' ');
+  } else {
+    allText = (result.variations || []).map(v =>
+      [v.introText || v.primaryText, v.headline, v.description].filter(Boolean).join(' ')
+    ).join(' ');
+  }
+  const qualityGate = runMicroGate({ text: allText });
+
+  return {
+    ...result,
+    _quality_gate: qualityGate,
+    _model: 'claude-opus-4-7',
+    _platform: platform,
+  };
+}
+
+export default { generateAdCopy };
+
+
+=== FILE: api/lib/audienceResearchEngine.js ===
+/**
+ * Audience Research Engine — DeBono × Schwartz (v2)
+ *
+ * Phase 4 of the Fichtean Writer. Full rewrite from the v1 prototype.
+ *
+ * Takes a research brief (or brand profile → auto-extracted brief) and runs
+ * deep audience research across six DeBono thinking hats:
+ *
+ *   1. Per-hat search queries — different strategies per hat, depth-controlled
+ *   2. Full content fetch — search snippets are insufficient, real data is in
+ *      article bodies. Every promising result is fetched.
+ *   3. Per-hat Claude analysis — typed schemas per hat (emotion_tags on Red,
+ *      objection_tags on Black, decision_stage on Blue)
+ *   4. Cross-hat synthesis — contradictions, amplifiers, content opportunities
+ *   5. Awareness classification — evidence-based Schwartz stage assessment
+ *
+ * CRITICAL DESIGN PRINCIPLE: RAW AMMUNITION OVER SUMMARIES.
+ * Every quote stored must be verbatim from the source. The writer gets
+ * "$22,400 over eight months and got three leads" — not "businesses worry
+ * about wasted ad spend." If it can't find real data, it says so — it
+ * doesn't fabricate depth.
+ *
+ * QUALITY BAR: Every claim has a source, every emotion has a real quote,
+ * every risk has a documented failure. No generalisations.
+ */
+
+import Anthropic from '@anthropic-ai/sdk';
+import { z } from 'zod';
+import { zodToJsonSchema } from 'zod-to-json-schema';
+import { resolveExaKey, fetchUrlContent } from './newsjackScorer.js';
+import { logCost } from './costLogger.js';
+import {
+  DE_BONO_HATS,
+  SCHWARTZ_AWARENESS_STAGES,
+} from './fichteanWriter/core/deBonoSchwartz.js';
+
+// ─── DEPTH TIERS ───────────────────────────────────────────────────────────
+
+const DEPTH_CONFIG = {
+  surface: { queriesPerHat: 4, fetchPerHat: 3, label: 'Fast draft — 3-5 searches per hat' },
+  medium:  { queriesPerHat: 10, fetchPerHat: 6, label: 'Production — 8-12 searches per hat' },
+  deep:    { queriesPerHat: 20, fetchPerHat: 10, label: 'Full analysis — 15-25 searches per hat' },
+};
+
+const MINIMUM_FINDINGS = {
+  white: 8, red: 6, black: 8, yellow: 6, green: 5, blue: 6,
+};
+
+// Minimums scale with depth
+function getMinFindings(hatKey, depth) {
+  const base = MINIMUM_FINDINGS[hatKey];
+  if (depth === 'surface') return Math.max(2, Math.floor(base * 0.4));
+  if (depth === 'medium') return Math.max(3, Math.floor(base * 0.7));
+  return base;
+}
+
+// ─── PER-HAT SEARCH STRATEGIES ────────────────────────────────────────────
+
+/**
+ * Each hat has a specific search strategy with query templates,
+ * source priorities, and quality gates. The methodology here is
+ * what produces deep research vs surface-level summaries.
+ */
+function buildHatQueries({ audience, problemSpace, productContext, geography }, depth) {
+  const config = DEPTH_CONFIG[depth] || DEPTH_CONFIG.medium;
+  const maxQ = config.queriesPerHat;
+  const geoStr = (geography || []).join(' OR ');
+  const allQueries = {};
+
+  // ─── WHITE HAT: "What's actually happening to them?" ───
+  const whiteQueries = [
+    // Benchmark reports
+    { query: `${problemSpace} benchmarks statistics data 2025 2026`, includeDomains: null },
+    { query: `${problemSpace} market size growth report 2025 2026`, includeDomains: null },
+    // YoY trend data
+    { query: `${problemSpace} trend year over year increase decline`, includeDomains: null },
+    { query: `${audience} marketing budget spend average monthly`, includeDomains: null },
+    // Specific platform/industry data
+    { query: `${problemSpace} cost CPC CPM CPA ROAS benchmark by industry`, includeDomains: null },
+    { query: `${audience} team size revenue band headcount`, includeDomains: null },
+    // Macro pressures
+    { query: `${problemSpace} impact tariff inflation recession 2025 2026`, includeDomains: null },
+    { query: `customer acquisition cost trend ${problemSpace} 2025 2026`, includeDomains: null },
+    // Platform-published data (highest source priority)
+    { query: `${problemSpace} report data insights`, includeDomains: ['blog.google', 'about.meta.com', 'business.linkedin.com', 'ads.tiktok.com'] },
+    // Large-sample benchmark studies
+    { query: `${problemSpace} benchmark study survey`, includeDomains: ['triplewhale.com', 'wordstream.com', 'hubspot.com', 'semrush.com'] },
+    // Analyst reports
+    { query: `${problemSpace} forecast analysis`, includeDomains: ['emarketer.com', 'forrester.com', 'gartner.com', 'statista.com'] },
+    // Government/institutional
+    { query: `${audience} economic data labor market spending`, includeDomains: ['bls.gov', 'census.gov', 'fred.stlouisfed.org'] },
+    // Trade publications with methodology
+    { query: `${problemSpace} research findings data`, includeDomains: ['marketingweek.com', 'digiday.com', 'adage.com', 'adweek.com'] },
+    // Decay / fatigue specific
+    { query: `creative fatigue ad decay rate weeks ${problemSpace}`, includeDomains: null },
+    { query: `${problemSpace} effectiveness declining diminishing returns`, includeDomains: null },
+    // Geography-specific
+    ...(geoStr ? [{ query: `${problemSpace} ${geoStr} market data 2025 2026`, includeDomains: null }] : []),
+    // Additional deep queries
+    { query: `${audience} spending patterns budget allocation ${problemSpace}`, includeDomains: null },
+    { query: `${problemSpace} adoption rate penetration survey`, includeDomains: null },
+    { query: `${audience} challenges obstacles barriers ${problemSpace} survey`, includeDomains: null },
+    { query: `${problemSpace} industry shift disruption change 2025 2026`, includeDomains: null },
+  ];
+  allQueries.white = whiteQueries.slice(0, maxQ);
+
+  // ─── RED HAT: "What do they feel?" ───
+  const redQueries = [
+    // Direct forum posts from actual audience members
+    { query: `${audience} frustrated with ${problemSpace}`, includeDomains: ['reddit.com', 'quora.com'] },
+    { query: `"I'm so tired of" OR "I hate when" OR "why is it so hard" ${problemSpace}`, includeDomains: ['reddit.com', 'quora.com', 'trustpilot.com', 'g2.com'] },
+    { query: `${audience} overwhelmed ${problemSpace} "can't keep up"`, includeDomains: ['reddit.com'] },
+    // Sentiment surveys
+    { query: `${audience} confidence declining survey sentiment 2025`, includeDomains: null },
+    { query: `${audience} marketing frustration overwhelm survey`, includeDomains: null },
+    // Founder interviews
+    { query: `${audience} interview quote frustration ${problemSpace}`, includeDomains: null },
+    // Agency/tool disappointment
+    { query: `hired agency waste of money ${problemSpace}`, includeDomains: ['reddit.com'] },
+    { query: `${problemSpace} tool disappointed "switched from" OR "gave up on"`, includeDomains: ['reddit.com', 'g2.com'] },
+    // Emotional language mining
+    { query: `${audience} "stare at a blank screen" OR "don't know where to start" OR "falling behind"`, includeDomains: ['reddit.com', 'quora.com'] },
+    { query: `${audience} burnout exhausted ${problemSpace} doing everything`, includeDomains: ['reddit.com'] },
+    // Community discussions
+    { query: `${audience} ${problemSpace} advice help thread`, includeDomains: ['reddit.com', 'indiehackers.com'] },
+    { query: `${audience} rant vent ${problemSpace}`, includeDomains: ['reddit.com', 'twitter.com'] },
+    // Deep: more specific emotional threads
+    { query: `${audience} imposter syndrome ${problemSpace} everyone else seems`, includeDomains: ['reddit.com'] },
+    { query: `small business owner ${problemSpace} "give up" OR "want to quit" OR "losing hope"`, includeDomains: ['reddit.com'] },
+    { query: `${audience} ${problemSpace} "what am I doing wrong" OR "is it just me"`, includeDomains: ['reddit.com', 'quora.com'] },
+    { query: `${audience} ${problemSpace} anxiety stress mental health`, includeDomains: ['reddit.com'] },
+    { query: `${audience} marketing overwhelm too many platforms channels`, includeDomains: null },
+    { query: `${audience} "I've tried everything" ${problemSpace}`, includeDomains: ['reddit.com'] },
+    { query: `${audience} ${problemSpace} comparison jealousy competitor`, includeDomains: ['reddit.com'] },
+    { query: `${audience} feel inadequate ${problemSpace} OR "not good enough"`, includeDomains: ['reddit.com'] },
+  ];
+  allQueries.red = redQueries.slice(0, maxQ);
+
+  // ─── BLACK HAT: "What's gone wrong, and what could go wrong?" ───
+  const blackQueries = [
+    // Agency failures
+    { query: `${problemSpace} agency churn rate 2025 2026 retention`, includeDomains: null },
+    { query: `why clients fire ${problemSpace} agency research`, includeDomains: null },
+    // AI trust and backlash
+    { query: `AI generated content consumer trust decline study`, includeDomains: null },
+    { query: `AI ${problemSpace} backlash disappointment underwhelming`, includeDomains: null },
+    // Regulatory
+    { query: `FTC AI ${problemSpace} enforcement 2025 2026`, includeDomains: null },
+    { query: `${problemSpace} regulation compliance risk penalty`, includeDomains: null },
+    // Documented failures
+    { query: `${problemSpace} campaign failure case study post-mortem`, includeDomains: null },
+    { query: `${problemSpace} ROI declining negative survey`, includeDomains: null },
+    // Objection patterns
+    { query: `${productContext || problemSpace} objections sales barriers`, includeDomains: null },
+    { query: `"waste of money" OR "didn't work" ${problemSpace}`, includeDomains: ['reddit.com', 'trustpilot.com', 'g2.com'] },
+    // Trust gap
+    { query: `AI content trust gap consumer study survey`, includeDomains: null },
+    { query: `${audience} "tried before" OR "burned before" ${problemSpace}`, includeDomains: ['reddit.com'] },
+    // Pricing objections
+    { query: `${problemSpace} premium pricing objections too expensive`, includeDomains: null },
+    { query: `${audience} budget ${problemSpace} can't afford OR "not worth it"`, includeDomains: ['reddit.com'] },
+    // Data breaches, scandals, industry failures
+    { query: `${problemSpace} scandal controversy problem 2025 2026`, includeDomains: null },
+    { query: `${problemSpace} false claims misleading deceptive`, includeDomains: null },
+    // Deep: specific failure patterns
+    { query: `${audience} ${problemSpace} "biggest mistake" OR "worst decision" OR "if I could go back"`, includeDomains: ['reddit.com'] },
+    { query: `${problemSpace} vendor comparison regret switch`, includeDomains: ['g2.com', 'trustpilot.com'] },
+    { query: `${problemSpace} hidden cost unexpected fee surprise billing`, includeDomains: ['reddit.com', 'trustpilot.com'] },
+    { query: `${audience} ${problemSpace} scam fraud warning`, includeDomains: ['reddit.com', 'bbb.org'] },
+  ];
+  allQueries.black = blackQueries.slice(0, maxQ);
+
+  // ─── YELLOW HAT: "What do they hope for?" ───
+  const yellowQueries = [
+    // Success stories with measurable results
+    { query: `${problemSpace} improvement case study measurable results ROAS`, includeDomains: null },
+    { query: `${audience} success story ${problemSpace} transformation before after`, includeDomains: null },
+    // Market opportunity
+    { query: `${problemSpace} market size projected growth 2026 2028 CAGR`, includeDomains: null },
+    { query: `${problemSpace} adoption growth acceleration trend`, includeDomains: null },
+    // What they wish they had
+    { query: `${audience} "wish I had" OR "wish there was" ${problemSpace}`, includeDomains: ['reddit.com', 'quora.com'] },
+    { query: `${audience} ideal ${problemSpace} service product dream`, includeDomains: null },
+    // Performance improvement data
+    { query: `${problemSpace} performance improvement lift conversion data`, includeDomains: null },
+    { query: `${problemSpace} AI human hybrid creative performance study`, includeDomains: null },
+    // Platform format performance
+    { query: `video ${problemSpace} conversion lift engagement data 2025`, includeDomains: null },
+    { query: `short form video ad spend projected growth`, includeDomains: null },
+    // Money flowing signals
+    { query: `${problemSpace} venture capital funding investment 2025 2026`, includeDomains: null },
+    { query: `${problemSpace} willingness to pay premium survey`, includeDomains: null },
+    // Adjacent opportunity
+    { query: `${problemSpace} expanding use cases new applications`, includeDomains: null },
+    { query: `${audience} ${problemSpace} biggest win this year`, includeDomains: ['reddit.com'] },
+    // Deep
+    { query: `${problemSpace} case study named company results percentage`, includeDomains: null },
+    { query: `${audience} "game changer" OR "changed everything" ${problemSpace}`, includeDomains: ['reddit.com'] },
+    { query: `${problemSpace} best practices what works 2025 2026 data`, includeDomains: null },
+    { query: `${audience} ${problemSpace} positive experience review`, includeDomains: ['g2.com', 'capterra.com'] },
+    { query: `${problemSpace} ROI calculator benchmarks expected return`, includeDomains: null },
+    { query: `${problemSpace} success metric KPI improvement typical`, includeDomains: null },
+  ];
+  allQueries.yellow = yellowQueries.slice(0, maxQ);
+
+  // ─── GREEN HAT: "What's the non-obvious angle?" ───
+  const greenQueries = [
+    // Cross-industry parallels
+    { query: `diagnosis before production business model consulting methodology`, includeDomains: null },
+    { query: `proprietary methodology competitive advantage agency`, includeDomains: null },
+    // Unconventional positioning
+    { query: `${problemSpace} unconventional positioning case study`, includeDomains: null },
+    { query: `${problemSpace} contrarian approach counterintuitive`, includeDomains: null },
+    // Framework creators
+    { query: `certification model revenue training methodology brand`, includeDomains: null },
+    { query: `productized service pricing model ${problemSpace}`, includeDomains: null },
+    // Counterintuitive data
+    { query: `${problemSpace} "unpopular opinion" OR "controversial take" OR "most people don't realize"`, includeDomains: ['reddit.com', 'twitter.com', 'news.ycombinator.com'] },
+    { query: `${problemSpace} myth misconception "what nobody tells you"`, includeDomains: null },
+    // Emerging platforms and formats
+    { query: `${problemSpace} emerging trend 2026 2027 next wave`, includeDomains: null },
+    { query: `${problemSpace} adjacent market opportunity untapped`, includeDomains: null },
+    // Deep: specific lateral connections
+    { query: `${problemSpace} lessons from entertainment Hollywood Netflix content`, includeDomains: null },
+    { query: `${problemSpace} psychology behavioral science principle applied`, includeDomains: null },
+    { query: `${audience} "nobody is talking about" ${problemSpace}`, includeDomains: ['reddit.com', 'twitter.com'] },
+    { query: `${problemSpace} competitive moat defensibility strategy`, includeDomains: null },
+    { query: `${problemSpace} first principles rethinking assumptions`, includeDomains: null },
+    { query: `${problemSpace} "wrong about" OR "got it backwards" OR "opposite of"`, includeDomains: null },
+    { query: `${problemSpace} creator economy intersection individual brand`, includeDomains: null },
+    { query: `${problemSpace} underpriced attention arbitrage opportunity`, includeDomains: null },
+    { query: `${problemSpace} analogy from "like Uber for" OR "like Airbnb for"`, includeDomains: null },
+    { query: `${problemSpace} second order effect unintended consequence`, includeDomains: null },
+  ];
+  allQueries.green = greenQueries.slice(0, maxQ);
+
+  // ─── BLUE HAT: "How do they make decisions?" ───
+  const blueQueries = [
+    // B2B buying process
+    { query: `${audience} buying process vendor selection criteria`, includeDomains: null },
+    { query: `${audience} approval threshold spending authority marketing`, includeDomains: null },
+    // Deal cycle
+    { query: `${problemSpace} agency deal cycle length weeks sales`, includeDomains: null },
+    { query: `how ${audience} choose ${problemSpace} service provider process`, includeDomains: null },
+    // Discovery channels
+    { query: `${audience} discover find ${problemSpace} agency service referral`, includeDomains: null },
+    { query: `${problemSpace} agency discovery channels how clients find`, includeDomains: null },
+    // Contract preferences
+    { query: `retainer vs project ${problemSpace} service preference survey`, includeDomains: null },
+    { query: `${audience} ${problemSpace} contract preference monthly annual`, includeDomains: null },
+    // Social proof checking
+    { query: `${audience} check before buying ${problemSpace} reviews references`, includeDomains: null },
+    { query: `B2B ${problemSpace} buying behaviour research decision makers`, includeDomains: ['gartner.com', 'forrester.com', '6sense.com'] },
+    // Stakeholder dynamics
+    { query: `${audience} internal buy-in stakeholder marketing spend approval`, includeDomains: null },
+    { query: `VP marketing CMO approval threshold budget authority`, includeDomains: null },
+    // Triggers and blockers
+    { query: `${audience} "what made you decide" OR "trigger" OR "final straw" ${problemSpace}`, includeDomains: ['reddit.com'] },
+    { query: `${audience} ${problemSpace} "held back" OR "couldn't pull the trigger" OR "put it off"`, includeDomains: ['reddit.com'] },
+    // Deep
+    { query: `B2B SaaS marketing vendor selection process steps`, includeDomains: null },
+    { query: `${audience} RFP proposal evaluation ${problemSpace}`, includeDomains: null },
+    { query: `${audience} ${problemSpace} free trial demo evaluation period`, includeDomains: null },
+    { query: `CFO CEO sign off marketing budget ${audience} revenue band`, includeDomains: null },
+    { query: `${audience} ${problemSpace} committee consensus decision group`, includeDomains: null },
+    { query: `${audience} ${problemSpace} comparison shopping evaluation criteria rank`, includeDomains: null },
+  ];
+  allQueries.blue = blueQueries.slice(0, maxQ);
+
+  return allQueries;
+}
+
+// ─── EXA SEARCH + CONTENT FETCH ────────────────────────────────────────────
+
+/**
+ * Run a single Exa search. Returns array of { title, url, text, publishedDate }.
+ */
+async function runExaSearch(exaKey, { query, includeDomains, numResults = 6 }) {
+  const body = {
+    query,
+    numResults,
+    useAutoprompt: true,
+    type: 'neural',
+    contents: { text: { maxCharacters: 2000 } },
+  };
+  if (includeDomains?.length) body.includeDomains = includeDomains;
+
+  try {
+    const res = await fetch('https://api.exa.ai/search', {
+      method: 'POST',
+      headers: { 'x-api-key': exaKey, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      console.warn(`[audience-research] Exa ${res.status} for: ${query.slice(0, 60)}`);
+      return [];
+    }
+    const data = await res.json();
+    return (data.results || []).map(r => ({
+      title: r.title || '', url: r.url || '',
+      text: r.text || '', publishedDate: r.publishedDate || null,
+    }));
+  } catch (err) {
+    console.warn(`[audience-research] Exa search failed: ${err.message}`);
+    return [];
+  }
+}
+
+/**
+ * Run all search queries per hat in batches. Returns hatKey → [results].
+ */
+async function runAllSearches(exaKey, hatQueries) {
+  const hatResults = {};
+  const BATCH_SIZE = 4;
+
+  for (const [hatKey, queries] of Object.entries(hatQueries)) {
+    hatResults[hatKey] = [];
+    for (let i = 0; i < queries.length; i += BATCH_SIZE) {
+      const batch = queries.slice(i, i + BATCH_SIZE);
+      const results = await Promise.allSettled(
+        batch.map(q => runExaSearch(exaKey, q))
+      );
+      for (const r of results) {
+        if (r.status === 'fulfilled') hatResults[hatKey].push(...r.value);
+      }
+    }
+    // Deduplicate by URL
+    const seen = new Set();
+    hatResults[hatKey] = hatResults[hatKey].filter(r => {
+      if (seen.has(r.url)) return false;
+      seen.add(r.url);
+      return true;
+    });
+    console.log(`[audience-research] ${hatKey}: ${hatResults[hatKey].length} unique results`);
+  }
+  return hatResults;
+}
+
+/**
+ * Fetch full content for top results per hat.
+ * web_fetch is NOT optional — search snippets are insufficient.
+ */
+async function enrichTopResults(exaKey, hatResults, maxPerHat) {
+  const enriched = {};
+  const BATCH_SIZE = 4;
+
+  for (const [hatKey, results] of Object.entries(hatResults)) {
+    const sources = results.slice(0, maxPerHat);
+    enriched[hatKey] = [];
+
+    for (let i = 0; i < sources.length; i += BATCH_SIZE) {
+      const batch = sources.slice(i, i + BATCH_SIZE);
+      const fetched = await Promise.allSettled(
+        batch.map(async (s) => {
+          if (s.text && s.text.length > 800) return { ...s, fullText: s.text };
+          const fullText = await fetchUrlContent(s.url, exaKey);
+          return { ...s, fullText: fullText || s.text };
+        })
+      );
+      for (const r of fetched) {
+        if (r.status === 'fulfilled' && r.value.fullText) {
+          enriched[hatKey].push(r.value);
+        }
+      }
+    }
+    console.log(`[audience-research] ${hatKey}: ${enriched[hatKey].length} sources enriched`);
+  }
+  return enriched;
+}
+
+// ─── PER-HAT ZOD SCHEMAS ──────────────────────────────────────────────────
+
+const WhiteFinding = z.object({
+  claim: z.string().describe('Specific factual claim with a number or data point'),
+  data_point: z.string().describe('The specific number: "20% YoY increase", "$23.74 CPA"'),
+  source: z.string().describe('Named source with methodology: "Triple Whale, 35,000+ ad accounts"'),
+  source_url: z.string().describe('URL'),
+  date: z.string().describe('Publication date or data period: "2025", "Q3 2025"'),
+  confidence: z.enum(['high', 'medium', 'low']).describe('high=named methodology, medium=credible source no methodology, low=single unnamed source'),
+  raw_ammunition: z.string().describe('The specific quote or data with full context — this is what the writer injects into scripts'),
+});
+
+const RedFinding = z.object({
+  claim: z.string().describe('What this evidence demonstrates about the audience emotion'),
+  verbatim_quote: z.string().describe('EXACT quote from the source — preserve slang, grammar errors, emotion. Do NOT clean up.'),
+  source: z.string().describe('Source name: "Reddit r/smallbusiness", "G2 review"'),
+  source_url: z.string().describe('URL'),
+  context: z.string().describe('Who said this, in what thread/situation, and how others responded'),
+  emotion_tags: z.array(z.enum([
+    'overwhelm', 'paralysis', 'inadequacy', 'betrayal', 'anxiety', 'exhaustion',
+    'FOMO', 'skepticism', 'hope', 'resignation', 'anger', 'isolation', 'urgency',
+  ])).min(1).max(3).describe('1-3 emotion tags from controlled vocabulary'),
+  confidence: z.enum(['high', 'medium', 'low']).describe('high=direct quote with engagement, medium=interview quote, low=survey data'),
+  raw_ammunition: z.string().describe('Full quote plus context. The subtext matters as much as the text.'),
+});
+
+const BlackFinding = z.object({
+  claim: z.string().describe('Specific failure, risk, or objection with evidence'),
+  evidence: z.string().describe('The specific case, data point, or regulatory action'),
+  source: z.string().describe('Named source'),
+  source_url: z.string().describe('URL'),
+  date: z.string().describe('When this happened or was published'),
+  magnitude: z.string().describe('Scale of the failure: dollar amount, churn percentage, penalty size. NOT "significant" — a number.'),
+  objection_tags: z.array(z.enum([
+    'price_too_high', 'tried_before_burned', 'dont_trust_ai', 'cant_prove_roi',
+    'too_busy_to_onboard', 'need_internal_approval', 'already_have_agency', 'diy_with_tools',
+    'privacy_concern', 'quality_concern', 'lock_in_fear', 'timing_not_right',
+  ])).min(1).max(3).describe('Sales objection tags'),
+  confidence: z.enum(['high', 'medium', 'low']),
+  raw_ammunition: z.string().describe('The failure story with names, numbers, timelines — what makes it concrete'),
+});
+
+const YellowFinding = z.object({
+  claim: z.string().describe('Measurable outcome, market size, or stated preference'),
+  evidence: z.string().describe('The specific metric, CAGR, conversion lift, or quoted desire'),
+  source: z.string().describe('Named source — case studies need named companies'),
+  source_url: z.string().describe('URL'),
+  date: z.string().describe('Date or period'),
+  confidence: z.enum(['high', 'medium', 'low']),
+  raw_ammunition: z.string().describe('The outcome with full texture — not "improved results" but "2.3x higher CTR with AI-human hybrid vs pure AI"'),
+});
+
+const GreenFinding = z.object({
+  observation: z.string().describe('What was observed — the fact or pattern'),
+  insight: z.string().describe('The non-obvious connection or reframe'),
+  implication: z.string().describe('What this means for content/strategy — the "so what"'),
+  source: z.string().describe('Source or reasoning chain'),
+  source_url: z.string().describe('URL (may be indirect — the source that sparked the insight)'),
+  confidence: z.enum(['high', 'medium', 'low']).describe('high=verified data point, medium=logical chain, low=speculative but grounded'),
+  raw_ammunition: z.string().describe('The specific example, case study, or data that grounds this insight'),
+});
+
+const BlueFinding = z.object({
+  claim: z.string().describe('Specific step, threshold, or preference in the decision process'),
+  evidence: z.string().describe('The data: approval thresholds, cycle lengths, discovery channels'),
+  source: z.string().describe('Named source'),
+  source_url: z.string().describe('URL'),
+  decision_stage: z.enum([
+    'discovery', 'evaluation', 'approval', 'objection_handling', 'close', 'expansion',
+  ]).describe('Where in the buyer journey this applies'),
+  confidence: z.enum(['high', 'medium', 'low']),
+  raw_ammunition: z.string().describe('The specific process detail: "VP Marketing can approve $5K-$15K without CEO sign-off"'),
+});
+
+const CrossHatInsight = z.object({
+  insight: z.string().describe('The cross-hat connection — what emerges when two hats are combined'),
+  hats_involved: z.array(z.enum(['white', 'red', 'black', 'yellow', 'green', 'blue'])).min(2).max(3),
+  type: z.enum(['contradiction', 'amplifier', 'content_opportunity']).describe('What kind of cross-hat pattern this is'),
+  content_angle: z.string().describe('A one-sentence content angle that exploits this insight'),
+});
+
+const HatCoverage = z.enum(['strong', 'adequate', 'insufficient']);
+
+const AudienceResearchOutput = z.object({
+  awareness_assessment: z.object({
+    primary_stage: z.enum(['unaware', 'problem_aware', 'solution_aware', 'product_aware', 'most_aware']),
+    confidence: z.number().min(0).max(1),
+    reasoning: z.string().describe('2-3 sentences explaining the evidence for this assessment'),
+    stage_distribution: z.object({
+      unaware: z.number(), problem_aware: z.number(), solution_aware: z.number(),
+      product_aware: z.number(), most_aware: z.number(),
+    }).describe('Estimated distribution. Should sum to ~1.0.'),
+  }),
+  hats: z.object({
+    white: z.object({ findings: z.array(WhiteFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+    red: z.object({ findings: z.array(RedFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+    black: z.object({ findings: z.array(BlackFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+    yellow: z.object({ findings: z.array(YellowFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+    green: z.object({ findings: z.array(GreenFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+    blue: z.object({ findings: z.array(BlueFinding), summary: z.string(), content_angles: z.array(z.string()).min(1).max(4), coverage: HatCoverage }),
+  }),
+  cross_hat_insights: z.array(CrossHatInsight).min(3).max(8).describe('Cross-hat synthesis: contradictions, amplifiers, and content opportunities'),
+  recommended_pairings: z.array(z.object({
+    hat: z.enum(['white', 'red', 'black', 'yellow', 'green', 'blue']),
+    awareness: z.enum(['unaware', 'problem_aware', 'solution_aware', 'product_aware', 'most_aware']),
+    rationale: z.string(),
+  })).min(3).max(5),
+});
+
+// ─── CLAUDE ANALYSIS SYSTEM PROMPT ─────────────────────────────────────────
+
+function buildAnalysisSystemPrompt(depth) {
+  const minFindings = Object.fromEntries(
+    Object.entries(MINIMUM_FINDINGS).map(([k, v]) => [k, getMinFindings(k, depth)])
+  );
+
+  return `You are an audience research analyst producing deep, data-backed intelligence for content production.
+
+═══ YOUR JOB ═══
+
+Analyse raw source material and extract STRUCTURED findings into six DeBono Thinking Hat categories. Every hat has a different schema because different hats need different evidence types.
+
+The quality bar is: every claim has a source, every emotion has a real quote, every risk has a documented failure. No generalisations. No "businesses often struggle with..." filler. If you can't find real data in the sources provided, mark the hat coverage as "insufficient" — do NOT fabricate depth.
+
+═══ THE SIX HATS ═══
+
+⚪ WHITE HAT — "What's actually happening to them?"
+Industry data, market statistics, benchmarks with named sources and dates.
+QUALITY GATE: Every finding MUST have a specific number, a named source, and a date. "Ad costs are rising" FAILS. "Meta CPMs rose 20% YoY across all industries (Triple Whale, 35,000+ ad accounts, 2025)" PASSES.
+Source priority: Platform data > benchmark studies > analyst reports > government data > trade publications.
+NEVER use blog posts that cite no sources.
+Minimum ${minFindings.white} findings.
+
+🔴 RED HAT — "What do they feel?"
+Verbatim quotes from actual audience members. Forum posts, Reddit threads, reviews.
+QUALITY GATE: Every finding MUST include a verbatim quote OR survey data with sample size. "Business owners feel overwhelmed" FAILS. A Reddit post with 200 upvotes and a thread full of "same" PASSES — it's unfiltered evidence.
+NEVER use marketer-written blog posts as evidence of how customers feel. A marketer saying "our clients feel overwhelmed" is NOT evidence. A business owner saying "I sit down to post and just stare at a blank screen" IS evidence.
+Emotion tags from controlled vocabulary: overwhelm, paralysis, inadequacy, betrayal, anxiety, exhaustion, FOMO, skepticism, hope, resignation, anger, isolation, urgency.
+Minimum ${minFindings.red} findings with at least ${Math.ceil(minFindings.red * 0.5)} direct quotes.
+
+⚫ BLACK HAT — "What's gone wrong, and what could go wrong?"
+Failures with dollar amounts, churn data, regulatory actions, documented objections.
+QUALITY GATE: Every finding MUST document a specific failure, risk, or objection with evidence. Include MAGNITUDE — not just "agencies have churn" but the percentage with source.
+Objection tags: price_too_high, tried_before_burned, dont_trust_ai, cant_prove_roi, too_busy_to_onboard, need_internal_approval, already_have_agency, diy_with_tools, privacy_concern, quality_concern, lock_in_fear, timing_not_right.
+Minimum ${minFindings.black} findings.
+
+🟡 YELLOW HAT — "What do they hope for?"
+Measurable outcomes, market sizes with CAGR, case studies with named companies.
+QUALITY GATE: Every finding MUST show a measurable outcome, a market size with growth rate, or a stated preference with sample size. "Video marketing is growing" FAILS. Specific metrics PASS.
+NEVER use vendor marketing claims without independent verification.
+Minimum ${minFindings.yellow} findings.
+
+🟢 GREEN HAT — "What's the non-obvious angle?"
+Cross-industry parallels, counterintuitive data, unconventional positioning.
+QUALITY GATE: Different from other hats. Requires a logical chain: observation → insight → implication. Speculative connections are ALLOWED but each must be grounded in at least one verifiable data point.
+Minimum ${minFindings.green} findings, each with a clear implication.
+
+🔵 BLUE HAT — "How do they make decisions?"
+Buying process, approval thresholds, deal cycle length, discovery channels.
+QUALITY GATE: Every finding MUST describe a specific step, threshold, or preference with evidence. "They evaluate multiple options" FAILS. Specific dollar thresholds, timeline data, and named discovery channels PASS.
+Decision stage tags: discovery, evaluation, approval, objection_handling, close, expansion.
+Minimum ${minFindings.blue} findings.
+
+═══ CROSS-HAT ANALYSIS ═══
+
+After analysing all six hats, identify 3-8 cross-hat insights:
+- CONTRADICTIONS: Where facts (White) contradict feelings (Red), or where aspirations (Yellow) conflict with fears (Black)
+- AMPLIFIERS: Where two hats reinforce each other (e.g. Black Hat distrust + Red Hat overwhelm = need help but don't trust anyone offering it)
+- CONTENT OPPORTUNITIES: Where a hat pairing produces a strong content angle
+
+═══ ENFORCEMENT RULES ═══
+
+1. No claim without a source. If you can't attribute it, drop it.
+2. No summaries without specifics. Numbers, names, dates.
+3. No quotes from marketers about customers (Red Hat specifically requires first-person testimony).
+4. Raw ammunition field is MANDATORY on every finding. It stores the specific detail the writer will inject into scripts.
+5. Every finding must pass the "could I write a hook from this?" test. If a finding is true but bland, cut it.
+6. Minimum finding counts are FLOORS. If a hat produces fewer than its minimum, mark coverage as "insufficient" — do NOT pad with weak findings.
+7. coverage field: "strong" = exceeds minimum with high-confidence findings. "adequate" = meets minimum. "insufficient" = below minimum or mostly low-confidence.`;
+}
+
+function buildAnalysisUserMessage({ brief, enrichedResults }) {
+  let msg = `Analyse this audience for the DeBono × Schwartz framework.
+
+═══ RESEARCH BRIEF ═══
+AUDIENCE: ${brief.audience}
+PROBLEM SPACE: ${brief.problem_space}
+${brief.product_context ? `PRODUCT CONTEXT: ${brief.product_context}` : ''}
+${brief.geography?.length ? `GEOGRAPHY: ${brief.geography.join(', ')}` : ''}
+${brief.excluded_verticals?.length ? `EXCLUDED VERTICALS: ${brief.excluded_verticals.join(', ')}` : ''}
+`;
+
+  if (brief.pain_points?.length) {
+    msg += `\nKNOWN PAIN POINTS:\n${brief.pain_points.map(p => `- ${p}`).join('\n')}\n`;
+  }
+  if (brief.content_angles?.length) {
+    msg += `\nCONTENT ANGLES:\n${brief.content_angles.map(a => `- ${a.name || a}`).join('\n')}\n`;
+  }
+
+  for (const [hatKey, sources] of Object.entries(enrichedResults)) {
+    if (!sources.length) continue;
+    const hat = DE_BONO_HATS[hatKey];
+    msg += `\n═══ SOURCE MATERIAL FOR ${hat.name.toUpperCase()} (${sources.length} sources) ═══\n`;
+    for (const s of sources) {
+      msg += `\n--- ${s.title} (${s.url}) ---\n`;
+      const text = (s.fullText || s.text || '').slice(0, 4000);
+      msg += text + '\n';
+    }
+  }
+
+  msg += `\n═══ INSTRUCTIONS ═══\nAnalyse ALL source material. Extract findings into the correct hat schemas. Run cross-hat synthesis. Assess awareness stage from the language used. Mark coverage honestly — "insufficient" is better than fabricated depth.`;
+  return msg;
+}
+
+/**
+ * Run Claude analysis.
+ */
+async function analyseWithClaude({ brief, enrichedResults, depth, username }) {
+  const anthropicKey = process.env.ANTHROPIC_API_KEY;
+  if (!anthropicKey) throw new Error('ANTHROPIC_API_KEY required for audience research');
+
+  const client = new Anthropic({ apiKey: anthropicKey });
+  const systemPrompt = buildAnalysisSystemPrompt(depth);
+  const userMessage = buildAnalysisUserMessage({ brief, enrichedResults });
+
+  const jsonSchema = zodToJsonSchema(AudienceResearchOutput, { target: 'openApi3' });
+  const toolInputSchema = jsonSchema.definitions?.[Object.keys(jsonSchema.definitions || {})[0]] || jsonSchema;
+
+  const response = await client.messages.create({
+    model: 'claude-opus-4-7',
+    max_tokens: 16384,
+    system: systemPrompt,
+    messages: [{ role: 'user', content: userMessage }],
+    tools: [{
+      name: 'audience_research_output',
+      description: 'Output the structured DeBono × Schwartz audience research with per-hat typed findings, cross-hat insights, and awareness assessment.',
+      input_schema: toolInputSchema,
+    }],
+    tool_choice: { type: 'tool', name: 'audience_research_output' },
+  });
+
+  const toolUseBlock = response.content.find(b => b.type === 'tool_use');
+  if (!toolUseBlock) throw new Error('Claude did not return structured research output');
+
+  if (response.usage) {
+    logCost({
+      username: username || 'unknown',
+      category: 'anthropic',
+      operation: `audience_research_${depth}`,
+      model: 'claude-opus-4-7',
+      input_tokens: response.usage.input_tokens,
+      output_tokens: response.usage.output_tokens,
+    }).catch(() => {});
+  }
+
+  return toolUseBlock.input;
+}
+
+// ─── RESEARCH BRIEF EXTRACTION ─────────────────────────────────────────────
+
+/**
+ * Extract a research brief from a brand profile.
+ * The brief is the primitive; brand profile extraction is a convenience layer.
+ */
+export function extractBriefFromProfile(brand) {
+  return {
+    audience: brand.target_viewer || brand.brand_domain,
+    problem_space: brand.brand_domain,
+    product_context: brand.brand_expertise || null,
+    geography: null, // Brand profiles don't currently store geography
+    excluded_verticals: null,
+    pain_points: brand.target_viewer_pain_points || [],
+    content_angles: brand.content_angles || [],
+  };
+}
+
+// ─── ORCHESTRATOR ──────────────────────────────────────────────────────────
+
+/**
+ * Run full audience research.
+ *
+ * @param {object} params
+ * @param {object} params.brief - Research brief: { audience, problem_space, product_context, geography, excluded_verticals, pain_points, content_angles }
+ * @param {string} params.userId - For Exa key resolution
+ * @param {string} [params.username] - For cost logging
+ * @param {string} [params.depth='medium'] - 'surface' | 'medium' | 'deep'
+ * @returns {Promise<object>} Complete research output
+ */
+export async function runAudienceResearch({ brief, userId, username, depth = 'medium' }) {
+  if (!brief?.audience) throw new Error('Research brief must include an audience');
+  if (!brief?.problem_space) throw new Error('Research brief must include a problem_space');
+  if (!DEPTH_CONFIG[depth]) throw new Error(`Invalid depth: ${depth}. Use surface, medium, or deep.`);
+
+  const config = DEPTH_CONFIG[depth];
+  console.log(`[audience-research] Starting ${depth} research: "${brief.audience}" × "${brief.problem_space}"`);
+  console.log(`[audience-research] Config: ${config.queriesPerHat} queries/hat, ${config.fetchPerHat} fetches/hat`);
+  const startTime = Date.now();
+
+  // 1. Resolve Exa key
+  const exaKey = await resolveExaKey(userId);
+  if (!exaKey) throw new Error('Exa API key required. Set EXA_API_KEY or configure in LinkedIn settings.');
+
+  // 2. Build per-hat search queries
+  const hatQueries = buildHatQueries(brief, depth);
+  const totalQueries = Object.values(hatQueries).reduce((sum, arr) => sum + arr.length, 0);
+  console.log(`[audience-research] Built ${totalQueries} queries across 6 hats`);
+
+  // 3. Run all searches
+  const hatResults = await runAllSearches(exaKey, hatQueries);
+  const totalResults = Object.values(hatResults).reduce((sum, arr) => sum + arr.length, 0);
+  console.log(`[audience-research] Found ${totalResults} unique results`);
+
+  if (totalResults < 6) {
+    throw new Error(`Insufficient research data (${totalResults} results). Broaden the audience or problem_space description.`);
+  }
+
+  // 4. Fetch full content (web_fetch is NOT optional)
+  const enrichedResults = await enrichTopResults(exaKey, hatResults, config.fetchPerHat);
+  const totalEnriched = Object.values(enrichedResults).reduce((sum, arr) => sum + arr.length, 0);
+  console.log(`[audience-research] Enriched ${totalEnriched} sources with full text`);
+
+  // 5. Claude analysis with per-hat schemas
+  console.log(`[audience-research] Sending to Claude Opus 4.7 for ${depth} analysis...`);
+  const analysis = await analyseWithClaude({ brief, enrichedResults, depth, username });
+
+  // 6. Package output with metadata — store the brief that was actually used
+  const output = {
+    version: 2,
+    researched_at: new Date().toISOString(),
+    research_brief: brief,
+    depth,
+    ...analysis,
+    _meta: {
+      sources_searched: totalResults,
+      sources_analyzed: totalEnriched,
+      queries_per_hat: Object.fromEntries(
+        Object.entries(hatQueries).map(([k, v]) => [k, v.length])
+      ),
+      search_queries_used: Object.fromEntries(
+        Object.entries(hatQueries).map(([k, v]) => [k, v.map(q => q.query)])
+      ),
+      duration_ms: Date.now() - startTime,
+    },
+  };
+
+  console.log(`[audience-research] Complete in ${output._meta.duration_ms}ms. Awareness: ${analysis.awareness_assessment.primary_stage} (${Math.round(analysis.awareness_assessment.confidence * 100)}%). Cross-hat insights: ${analysis.cross_hat_insights?.length || 0}`);
+
+  return output;
+}
+
+// ─── BRIDGE: RESEARCH → FICHTEAN WRITER ────────────────────────────────────
+
+/**
+ * Extract _audienceFraming from stored research for the Fichtean Writer.
+ * Checks hat coverage before pulling — insufficient hats are skipped.
+ *
+ * @param {object} params
+ * @param {object} params.audienceResearch - Stored audience_research JSONB
+ * @param {string} [params.hatKey] - Override hat. If null, auto-selects.
+ * @param {string} [params.awarenessKey] - Override awareness. If null, uses assessment.
+ * @param {string} [params.emotionalDriver] - Content angle driver for auto-selection.
+ * @param {string} [params.brandDomain] - For prompt context.
+ * @returns {object|null} { awarenessKey, hatKey, hatEvidence, brandDomain }
+ */
+export function extractAudienceFraming({
+  audienceResearch,
+  hatKey = null,
+  awarenessKey = null,
+  emotionalDriver = null,
+  brandDomain = null,
+}) {
+  if (!audienceResearch?.hats || !audienceResearch?.awareness_assessment) return null;
+
+  const resolvedAwareness = awarenessKey || audienceResearch.awareness_assessment.primary_stage;
+
+  let resolvedHat = hatKey;
+  if (!resolvedHat) {
+    if (emotionalDriver) {
+      const DRIVER_HAT_AFFINITY = {
+        fear: 'black', identity: 'red', curiosity: 'green',
+        injustice: 'black', wonder: 'yellow',
+      };
+      resolvedHat = DRIVER_HAT_AFFINITY[emotionalDriver] || 'red';
+    } else if (audienceResearch.recommended_pairings?.length) {
+      const match = audienceResearch.recommended_pairings.find(p => p.awareness === resolvedAwareness);
+      resolvedHat = match?.hat || audienceResearch.recommended_pairings[0].hat;
+    } else {
+      resolvedHat = 'red';
+    }
+  }
+
+  // Check coverage — don't pull from insufficient hats unless explicitly requested
+  const hatData = audienceResearch.hats[resolvedHat];
+  if (!hatKey && hatData?.coverage === 'insufficient') {
+    // Try to find a hat with better coverage
+    const alternatives = Object.entries(audienceResearch.hats)
+      .filter(([, data]) => data.coverage !== 'insufficient')
+      .sort((a, b) => {
+        const order = { strong: 3, adequate: 2, insufficient: 1 };
+        return (order[b[1].coverage] || 0) - (order[a[1].coverage] || 0);
+      });
+    if (alternatives.length) {
+      resolvedHat = alternatives[0][0];
+      console.log(`[audience-research] Auto-selected ${resolvedHat} (original had insufficient coverage)`);
+    }
+  }
+
+  const finalHatData = audienceResearch.hats[resolvedHat];
+
+  // Bridge to the existing buildAudienceFramingSection format.
+  // Map per-hat typed findings back to the generic raw_evidence format
+  // that the system prompt injection expects.
+  const rawEvidence = (finalHatData?.findings || []).map(f => ({
+    quote: f.verbatim_quote || f.raw_ammunition || f.claim || f.observation || '',
+    source_url: f.source_url || '',
+    source_type: inferSourceType(f.source_url || f.source || ''),
+    verbatim: !!f.verbatim_quote,
+    context: f.context || f.source || '',
+  }));
+
+  return {
+    awarenessKey: resolvedAwareness,
+    hatKey: resolvedHat,
+    hatEvidence: {
+      insights: finalHatData?.content_angles || [],
+      raw_evidence: rawEvidence,
+    },
+    brandDomain,
+  };
+}
+
+function inferSourceType(urlOrSource) {
+  const s = urlOrSource.toLowerCase();
+  if (s.includes('reddit.com')) return 'reddit';
+  if (s.includes('g2.com') || s.includes('trustpilot') || s.includes('capterra')) return 'review';
+  if (s.includes('quora.com') || s.includes('indiehackers')) return 'forum';
+  if (s.includes('twitter.com') || s.includes('x.com') || s.includes('linkedin.com')) return 'social';
+  if (s.includes('.gov') || s.includes('bls.gov') || s.includes('census.gov')) return 'report';
+  if (s.includes('gartner') || s.includes('forrester') || s.includes('emarketer') || s.includes('statista')) return 'report';
+  return 'article';
+}
+
+export default { runAudienceResearch, extractAudienceFraming, extractBriefFromProfile, DEPTH_CONFIG };
+
+
+=== FILE: api/brands/research.js ===
+/**
+ * POST /api/brands/research
+ *
+ * Run DeBono × Schwartz audience research (v2).
+ *
+ * Two input paths:
+ *   1. brand_profile_id — auto-extracts a research brief from the profile
+ *   2. brief — standalone research brief (no brand profile required)
+ *
+ * Body: {
+ *   brand_profile_id?: string — convenience path: extracts brief from brand profile
+ *   brief?: { audience, problem_space, product_context?, geography?, excluded_verticals?, pain_points?, content_angles? }
+ *   depth?: 'surface' | 'medium' | 'deep' — defaults to 'medium'
+ *   force?: boolean — re-run even if cached research exists (default false)
+ * }
+ *
+ * At least one of brand_profile_id or brief must be provided.
+ * If both are provided, brief takes precedence (explicit over extracted).
+ *
+ * When brand_profile_id is provided, results are stored on the profile.
+ * Standalone brief results are returned but not persisted.
+ *
+ * Returns: {
+ *   audience_research: { ... structured output ... },
+ *   awareness_stage: string,
+ *   recommended_pairings: [...],
+ *   is_cached: boolean,
+ * }
+ *
+ * GET /api/brands/research?brand_profile_id=xxx
+ *   Returns existing research data without re-running.
+ */
+
+import { createClient } from '@supabase/supabase-js';
+import { runAudienceResearch, extractBriefFromProfile } from '../lib/audienceResearchEngine.js';
+
+export default async function handler(req, res) {
+  const supabase = createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const userId = req.user?.id;
+  if (!userId) return res.status(401).json({ error: 'Auth required' });
+
+  // GET — return existing research
+  if (req.method === 'GET') {
+    const brandProfileId = req.query?.brand_profile_id;
+    if (!brandProfileId) return res.status(400).json({ error: 'brand_profile_id query param required' });
+
+    const { data: brand, error } = await supabase.from('brand_profiles')
+      .select('id, brand_name, audience_research, audience_research_at, audience_research_version')
+      .eq('id', brandProfileId)
+      .eq('user_id', userId)
+      .single();
+    if (error || !brand) return res.status(404).json({ error: 'Brand profile not found' });
+
+    if (!brand.audience_research) {
+      return res.json({ audience_research: null, message: 'No research has been run yet for this profile.' });
+    }
+
+    return res.json({
+      audience_research: brand.audience_research,
+      awareness_stage: brand.audience_research?.awareness_assessment?.primary_stage || null,
+      recommended_pairings: brand.audience_research?.recommended_pairings || [],
+      researched_at: brand.audience_research_at,
+      version: brand.audience_research_version,
+    });
+  }
+
+  // POST — run research
+  if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
+
+  const { brand_profile_id, brief: rawBrief, depth = 'medium', force = false } = req.body;
+
+  if (!brand_profile_id && !rawBrief) {
+    return res.status(400).json({ error: 'Provide either brand_profile_id or brief ({ audience, problem_space, ... })' });
+  }
+
+  try {
+    let brand = null;
+    let brief = rawBrief || null;
+
+    // If brand_profile_id provided, load the profile
+    if (brand_profile_id) {
+      const { data, error: brandError } = await supabase.from('brand_profiles')
+        .select('*')
+        .eq('id', brand_profile_id)
+        .eq('user_id', userId)
+        .single();
+      if (brandError || !data) return res.status(404).json({ error: 'Brand profile not found' });
+      brand = data;
+
+      // Extract brief from profile if not provided explicitly
+      if (!brief) {
+        if (!brand.brand_domain) return res.status(400).json({ error: 'Brand profile is missing brand_domain. Fill in the Strategy tab first.' });
+        if (!brand.target_viewer) return res.status(400).json({ error: 'Brand profile is missing target_viewer. Fill in the Strategy tab first.' });
+        brief = extractBriefFromProfile(brand);
+      }
+
+      // Check for cached research (skip if force=true)
+      if (!force && brand.audience_research && brand.audience_research_at) {
+        const ageHours = (Date.now() - new Date(brand.audience_research_at).getTime()) / (1000 * 60 * 60);
+        if (ageHours < 24) {
+          console.log(`[brands/research] Returning cached research (${Math.round(ageHours)}h old)`);
+          return res.json({
+            audience_research: brand.audience_research,
+            awareness_stage: brand.audience_research?.awareness_assessment?.primary_stage || null,
+            recommended_pairings: brand.audience_research?.recommended_pairings || [],
+            is_cached: true,
+            researched_at: brand.audience_research_at,
+            version: brand.audience_research_version,
+          });
+        }
+      }
+    }
+
+    // Validate brief
+    if (!brief?.audience) return res.status(400).json({ error: 'Brief must include audience (who they are)' });
+    if (!brief?.problem_space) return res.status(400).json({ error: 'Brief must include problem_space (the domain)' });
+
+    // Run the research
+    const label = brand ? `"${brand.brand_name}"` : `"${brief.audience}" × "${brief.problem_space}"`;
+    console.log(`[brands/research] Running ${depth} audience research for ${label}...`);
+
+    const researchOutput = await runAudienceResearch({
+      brief,
+      userId,
+      username: req.user?.email || 'unknown',
+      depth,
+    });
+
+    // Store results on brand profile if we have one
+    let newVersion = null;
+    if (brand) {
+      newVersion = (brand.audience_research_version || 0) + 1;
+      const { error: updateError } = await supabase.from('brand_profiles')
+        .update({
+          audience_research: researchOutput,
+          audience_research_at: new Date().toISOString(),
+          audience_research_version: newVersion,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', brand_profile_id)
+        .eq('user_id', userId);
+
+      if (updateError) {
+        console.error('[brands/research] Failed to store research:', updateError.message);
+        // Still return results even if storage fails
+      }
+    }
+
+    return res.json({
+      audience_research: researchOutput,
+      awareness_stage: researchOutput.awareness_assessment?.primary_stage || null,
+      recommended_pairings: researchOutput.recommended_pairings || [],
+      is_cached: false,
+      researched_at: new Date().toISOString(),
+      version: newVersion,
+    });
+
+  } catch (err) {
+    console.error('[brands/research] Error:', err.message);
+    return res.status(500).json({ error: err.message });
+  }
+}
